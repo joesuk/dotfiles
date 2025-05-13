@@ -434,17 +434,31 @@ FUNCTION {format.date}
   extra.label *
 }
 
+%FUNCTION {format.btitle}
+%{ title empty$
+    %{ "" }
+    %{ title "t" change.case$
+      %url empty$
+        %{ }
+        %{ "\href{" url * "}{" * swap$ * "}" * }
+      %if$
+    %}
+  %if$
+%}
 FUNCTION {format.btitle}
-{ title empty$
+{ booktitle empty$
     { "" }
-    { title "t" change.case$
-      url empty$
-        { }
-        { "\href{" url * "}{" * swap$ * "}" * }
-      if$
+    { booktitle "t" change.case$
+	url empty$
+		{ }
+		{ "\href{" url * "}{" * swap$ * "}" * }
+	if$
     }
   if$
 }
+
+
+
 
 FUNCTION {tie.or.space.connect}
 { duplicate$ text.length$ #3 <
@@ -770,7 +784,6 @@ FUNCTION {book}
   format.date "year" output.check
   format.isbn output
   format.doi output
-
   new.block
   note output
   fin.entry
