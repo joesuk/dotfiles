@@ -1,36 +1,55 @@
 #!/bin/sh
 
 # This script does the following:
-#	Run by itself, set the wallpaper (at X start).
-#	If given a file, set that as the new wallpaper.
-#	If given a directory, choose random file in it.
-#	If wal is installed, also generates a colorscheme.
+#   Run by itself: set wallpaper(s)
+#   Given a file: set that as the laptop/internal wallpaper
+#   Given a directory: choose random image for the laptop/internal wallpaper
+#   In dual monitor mode:
+#       eDP-1 gets ~/.local/share/bg.png
+#       DP-1  gets ~/.local/share/1440.png
 
-# Location of link to wallpaper link.
-#bgloc="$HOME/dox/pix/Wallpapers/wallpaper_h.png"
 bgloc="$HOME/.local/share/bg.png"
+extbgloc="$HOME/.local/share/1440.jpg"
 
-# Configuration files of applications that have their themes changed by pywal.
 dunstconf="${XDG_CONFIG_HOME:-$HOME/.config}/dunst/dunstrc"
 zathuraconf="${XDG_CONFIG_HOME:-$HOME/.config}/zathura/zathurarc"
 
-trueloc="$(readlink -f "$1")" &&
-case "$(file --mime-type -b "$trueloc")" in
-	image/* ) ln -sf "$(readlink -f "$1")" "$bgloc" && notify-send -i "$bgloc" "Changing wallpaper..." ;;
-	inode/directory ) ln -sf "$(find "$trueloc" -iregex '.*.\(jpg\|jpeg\|png\|gif\)' -type f | shuf -n 1)" "$bgloc" && notify-send -i "$bgloc" "Random Wallpaper chosen." ;;
-	*) notify-send "🖼️ Error" "Not a valid image or directory." ; exit 1;;
-esac
+# Override laptop wallpaper if an argument is passed.
+if [ -n "$1" ]; then
+    trueloc="$(readlink -f "$1")" || exit 1
 
-# If pywal is installed, use it.
-#if command -v wal >/dev/null 2>&1 ; then
-	#wal -i "$(readlink -f $bgloc)" -o "${XDG_CONFIG_HOME:-$HOME/.config}/wal/postrun" >/dev/null 2>&1 &&
-	##wal --theme "solarized" -o "${XDG_CONFIG_HOME:-$HOME/.config}/wal/postrun" >/dev/null 2>&1 &&
-	#pidof dwm >/dev/null && xdotool key super+F12
-# If pywal is removed, return config files to normal.
-#else
-	#[ -f "$dunstconf.bak" ] && unlink "$dunstconf" && mv "$dunstconf.bak" "$dunstconf"
-	#[ -f "$zathuraconf.bak" ] && unlink "$zathuraconf" && mv "$zathuraconf.bak" "$zathuraconf"
-#fi
+    case "$(file --mime-type -b "$trueloc")" in
+        image/* )
+            ln -sf "$trueloc" "$bgloc"
+            notify-send -i "$bgloc" "Changing laptop wallpaper..."
+            ;;
+        inode/directory )
+            img="$(find "$trueloc" -iregex '.*\.\(jpg\|jpeg\|png\|gif\)' -type f | shuf -n 1)"
+            [ -n "$img" ] || {
+                notify-send "🖼️ Error" "No images found in directory."
+                exit 1
+            }
+            ln -sf "$img" "$bgloc"
+            notify-send -i "$bgloc" "Random laptop wallpaper chosen."
+            ;;
+        * )
+            notify-send "🖼️ Error" "Not a valid image or directory."
+            exit 1
+            ;;
+    esac
+fi
 
-xwallpaper --zoom "$bgloc"
-#xwallpaper --output DVI-D-0 --zoom "$HOME/dox/pix/Wallpapers/wallpaper_v.jpg"
+# Check whether DP-1 is currently active.
+dual_monitor() {
+    xrandr --query | grep -q '^DP-1 connected' &&
+    xrandr --query | grep -q '^DP-1 connected [0-9]'
+}
+
+if dual_monitor; then
+    xwallpaper \
+        --output eDP-1 --zoom "$bgloc" \
+        --output DP-1  --zoom "$extbgloc"
+else
+    xwallpaper \
+        --output eDP-1 --zoom "$bgloc"
+fi
