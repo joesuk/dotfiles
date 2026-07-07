@@ -1,0 +1,30 @@
+#!/bin/bash
+
+# pomo-week: print weekly work total for dwm status bar (e.g. "12h34m")
+# Counts entries in work.log ending after Monday 9am, plus the live
+# session if the timer is currently running (via heartbeat state file).
+
+WORK_LOG="$HOME/dox/pomo/work.log"
+STATE_FILE="$HOME/dox/pomo/state"
+DAY_CUTOFF=9
+
+dow=$(date +%u)
+hour=$(date +%H)
+if [ "$dow" -eq 1 ] && [ "$hour" -lt $DAY_CUTOFF ]; then
+    week_start=$(date -d "7 days ago 0$DAY_CUTOFF:00" +%s)
+else
+    week_start=$(date -d "$((dow - 1)) days ago 0$DAY_CUTOFF:00" +%s)
+fi
+
+total=$(awk -F'|' -v cutoff="$week_start" '$2 > cutoff {sum += $3} END {print sum + 0}' "$WORK_LOG" 2>/dev/null)
+
+# Include current running session if heartbeat is fresh (< 60s old)
+if [ -f "$STATE_FILE" ]; then
+    IFS='|' read -r seg_start last_beat < "$STATE_FILE"
+    now=$(date +%s)
+    if [ -n "$seg_start" ] && [ $((now - last_beat)) -lt 60 ]; then
+        total=$((total + now - seg_start))
+    fi
+fi
+
+printf "%dh%02dm\n" $((total / 3600)) $(((total % 3600) / 60))
