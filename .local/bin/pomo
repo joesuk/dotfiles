@@ -38,17 +38,17 @@ format_time() {
 }
 
 get_week_start() {
-    # Week: Monday 6am → following Monday 5:59am (based on pomo END time)
+    # Week: Monday 9am → following Monday 8:59am (based on pomo END time)
     local dow=$(date +%u)  # 1=Monday, 7=Sunday
     local hour=$(date +%H)
     
-    # If it's Monday before 6am, we're still in the previous week
-    if [ "$dow" -eq 1 ] && [ "$hour" -lt 6 ]; then
-        date -d "7 days ago 06:00" +%s
+    # If it's Monday before 9am, we're still in the previous week
+    if [ "$dow" -eq 1 ] && [ "$hour" -lt 9 ]; then
+        date -d "7 days ago 09:00" +%s
     else
-        # Go back to this week's Monday 6am
+        # Go back to this week's Monday 9am
         local days_since_mon=$((dow - 1))
-        date -d "$days_since_mon days ago 06:00" +%s
+        date -d "$days_since_mon days ago 09:00" +%s
     fi
 }
 
@@ -79,12 +79,12 @@ count_today_pomos() {
     local hour=$(date +%H)
     local today_start today_end
     
-    # "Today" is 6am today → 5:59am tomorrow
-    # If before 6am, we're still in "yesterday"
-    if [ "$hour" -lt 6 ]; then
-        today_start=$(date -d "yesterday 06:00" +%s)
+    # "Today" is 9am today → 8:59am tomorrow
+    # If before 9am, we're still in "yesterday"
+    if [ "$hour" -lt 9 ]; then
+        today_start=$(date -d "yesterday 09:00" +%s)
     else
-        today_start=$(date -d "today 06:00" +%s)
+        today_start=$(date -d "today 09:00" +%s)
     fi
     today_end=$((today_start + 24 * 3600 - 1))
     
@@ -326,7 +326,7 @@ show_help() {
     echo "  pomo add 125      Log 2 full pomos + 1 partial (25 min)"
     echo "  pomo add 30       Log 1 partial pomo (30 min)"
     echo ""
-    echo -e "${BOLD}Week:${NC} Monday 6am → following Monday 5:59am (by end time)"
+    echo -e "${BOLD}Week:${NC} Monday 9am → following Monday 8:59am (by end time)"
     echo -e "${BOLD}Data stored in:${NC} $POMO_DIR"
 }
 
