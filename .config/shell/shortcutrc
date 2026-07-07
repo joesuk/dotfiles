@@ -12,6 +12,7 @@ post="cd $HOME/dox/res/overleafs/post && ls -a" \
 entropy="cd $HOME/dox/res/overleafs/entropy && ls -a" \
 entropyc="cd $HOME/dox/code/entropy-code && ls -a" \
 localcb="cd $HOME/dox/res/overleafs/local && ls -a" \
+quant="cd $HOME/dox/quant && ls -a" \
 code="cd $HOME/dox/code && ls -a" \
 CU="cd $HOME/dox/skool/CU && ls -a" \
 ADA="cd $HOME/dox/skool/CU/TA/ADA && ls -a" \
