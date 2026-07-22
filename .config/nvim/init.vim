@@ -394,7 +394,6 @@ augroup END
 inoremap <C-x>o <C-x><C-o>
 
 " vim latex ignore/suppress hbox full warnings
-" For Vim
 let g:vimtex_quickfix_ignore_filters = [
   \ 'Underfull',
   \ 'Overfull',
