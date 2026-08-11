@@ -10,6 +10,7 @@
 
 bgloc="$HOME/.local/share/bg.png"
 extbgloc="$HOME/.local/share/1440.jpg"
+extbgloc2160="$HOME/.local/share/2160.jpg"
 
 dunstconf="${XDG_CONFIG_HOME:-$HOME/.config}/dunst/dunstrc"
 zathuraconf="${XDG_CONFIG_HOME:-$HOME/.config}/zathura/zathurarc"
@@ -49,6 +50,22 @@ if dual_monitor; then
     xwallpaper \
         --output eDP-1 --zoom "$bgloc" \
         --output DP-1  --zoom "$extbgloc"
+else
+    xwallpaper \
+        --output eDP-1 --zoom "$bgloc"
+fi
+
+
+# Check whether DP-3 is currently active.
+dual_monitor() {
+    xrandr --query | grep -q '^DP-3 connected' &&
+    xrandr --query | grep -q '^DP-3 connected [0-9]'
+}
+
+if dual_monitor; then
+    xwallpaper \
+        --output eDP-1 --zoom "$bgloc" \
+        --output DP-3  --zoom "$extbgloc"
 else
     xwallpaper \
         --output eDP-1 --zoom "$bgloc"
