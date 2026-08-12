@@ -398,3 +398,10 @@ let g:vimtex_quickfix_ignore_filters = [
   \ 'Underfull',
   \ 'Overfull',
 \ ]
+
+" vscode stuff
+if exists('g:vscode')
+    " VSCode extension
+else
+    " ordinary Neovim
+endif
