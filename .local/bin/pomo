@@ -7,7 +7,8 @@
 # Usage:
 #   pomo              Start the timer
 #   pomo stats        Show weekly hour count (and today)
-#   pomo week         Bare current-week total, e.g. "12h34m" (for status bar)
+#   pomo week [date]  Bare week total, e.g. "12h34m". No date: current week
+#                     (for status bar). With date: week containing that date.
 #   pomo last         Bare previous-week total (Mon 9am -> Mon 9am)
 #   pomo sessions [n] Show last n work sessions (default 15)
 #   pomo add <min>    Manually log <min> minutes ending now
@@ -111,7 +112,24 @@ fmt_bar() {
 }
 
 bar_week() {
-    # Current week total, plain output, includes live session if heartbeat fresh
+    # No arg: current week total (includes live session if heartbeat fresh).
+    # With a date arg: total for the week (Mon 9am -> Mon 9am) containing that date.
+    if [ -n "$1" ]; then
+        local ref_noon
+        ref_noon=$(date -d "$1 12:00" +%s 2>/dev/null)
+        if [ -z "$ref_noon" ]; then
+            echo "Invalid date: $1 (try YYYY-MM-DD)" >&2
+            exit 1
+        fi
+        local ref_dow=$(date -d "@$ref_noon" +%u)
+        local wk_start=$(date -d "$1 - $((ref_dow - 1)) days 0$DAY_CUTOFF:00" +%s)
+        local wk_end=$((wk_start + 7 * 86400))
+        local total=$(awk -F'|' -v lo="$wk_start" -v hi="$wk_end" \
+            '$2 > lo && $2 <= hi {sum += $3} END {print sum + 0}' "$WORK_LOG" 2>/dev/null)
+        fmt_bar "${total:-0}"
+        return
+    fi
+    
     local total=$(week_total)
     if [ -f "$STATE_FILE" ]; then
         local seg_start last_beat now
@@ -311,12 +329,12 @@ init
 
 case "${1:-}" in
     stats)        show_stats ;;
-    week)         bar_week ;;
+    week)         bar_week "${2:-}" ;;
     last)         bar_last_week ;;
     sessions)     show_sessions "${2:-15}" ;;
     add)          add_time "${2:-}" ;;
     help|--help|-h)
-        sed -n '3,23p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'
         ;;
     "")           run_timer ;;
     *)
