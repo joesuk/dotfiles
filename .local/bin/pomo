@@ -88,7 +88,7 @@ log_session() {
     local start=$1
     local end=$2
     [ "$end" -le "$start" ] && return
-    
+
     local boundary=$(next_9am_after "$start")
     while [ "$boundary" -lt "$end" ]; do
         echo "$start|$boundary|$((boundary - start))" >> "$WORK_LOG"
@@ -129,7 +129,7 @@ bar_week() {
         fmt_bar "${total:-0}"
         return
     fi
-    
+
     local total=$(week_total)
     if [ -f "$STATE_FILE" ]; then
         local seg_start last_beat now
@@ -215,44 +215,44 @@ recover_crash() {
 
 run_timer() {
     recover_crash
-    
+
     local today_base=$(today_total)
     local week_base=$(week_total)
     local day_start=$(get_day_start)
-    
+
     local seg_start=$(date +%s)
     local seg_elapsed=0
     local paused=0
     local last_beat=$seg_start
     local next_chime=3600
-    
+
     echo ""
     echo -e "${GREEN}Timer started.${NC} ${YELLOW}[space]${NC} pause/resume  ${YELLOW}[q]${NC} quit  ${YELLOW}[c]${NC} cancel session"
     echo ""
-    
+
     stty -echo -icanon time 0 min 0 2>/dev/null
     trap 'stty echo icanon 2>/dev/null; [ "$paused" -eq 0 ] && log_session "$seg_start" "$(date +%s)"; rm -f "$STATE_FILE"; exit 0' INT TERM
-    
+
     while true; do
         local now=$(date +%s)
         local live=0
-        
+
         if [ "$paused" -eq 0 ]; then
             seg_elapsed=$((now - seg_start))
             live=$seg_elapsed
-            
+
             # Heartbeat every 30s for crash recovery
             if [ $((now - last_beat)) -ge 30 ]; then
                 echo "$seg_start|$now" > "$STATE_FILE"
                 last_beat=$now
             fi
-            
+
             # Hourly chime
             if [ "$seg_elapsed" -ge "$next_chime" ]; then
                 notify "$((next_chime / 3600)) hour(s) this session. Today: $(fmt_hm $((today_base + seg_elapsed)))"
                 next_chime=$((next_chime + 3600))
             fi
-            
+
             # Crossed 9am? Log up to now, start fresh segment, rebase totals
             if [ "$now" -ge $((day_start + 86400)) ]; then
                 log_session "$seg_start" "$now"
@@ -265,17 +265,17 @@ run_timer() {
                 week_base=$(week_total)
                 day_start=$(get_day_start)
             fi
-            
+
             local status="${GREEN}RUN${NC}"
         else
             local status="${YELLOW}PAUSED${NC}"
         fi
-        
+
         printf "\r\033[K${BOLD}[%b] %s${NC}  today: ${GREEN}%s${NC}  week: ${GREEN}%s${NC}" \
             "$status" "$(fmt_hms $seg_elapsed)" \
             "$(fmt_hm $((today_base + live)))" \
             "$(fmt_hm $((week_base + live)))"
-        
+
         local key=$(dd bs=1 count=1 2>/dev/null)
         case "$key" in
             " ")
@@ -320,7 +320,7 @@ run_timer() {
                 fi
                 ;;
         esac
-        
+
         sleep 1
     done
 }
