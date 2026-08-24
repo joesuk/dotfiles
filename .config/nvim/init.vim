@@ -30,6 +30,12 @@ let g:tex_conceal = ''
 let g:vim_markdown_conceal = 0
 set conceallevel=0
 
+" Markdown inline math: $...$
+augroup MarkdownMathHighlight
+  autocmd!
+  autocmd FileType markdown syntax match MarkdownInlineMath /\%(^\|[^$\\]\)\zs\$[^$\n]\+\$\ze\%([^$]\|$\)/
+  autocmd FileType markdown highlight MarkdownInlineMath guifg=#d19a66 gui=NONE
+augroup END
 
 Plug 'dkarter/bullets.vim' "bullets in markdown
 " Bullets.vim
