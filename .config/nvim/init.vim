@@ -21,6 +21,16 @@ Plug 'lervag/vimtex'
 " markdown
 Plug 'godlygeek/tabular'
 Plug 'preservim/vim-markdown'
+
+" Enable $...$ and $$...$$ LaTeX math inside markdown
+let g:vim_markdown_math = 1
+
+" Keep the literal LaTeX source visible
+let g:tex_conceal = ''
+let g:vim_markdown_conceal = 0
+set conceallevel=0
+
+
 Plug 'dkarter/bullets.vim' "bullets in markdown
 " Bullets.vim
 let g:bullets_enabled_file_types = [
