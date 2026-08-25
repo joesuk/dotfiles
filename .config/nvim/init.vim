@@ -160,10 +160,9 @@ colorscheme vim
 " Markdown inline math: $...$
 augroup MarkdownMathHighlight
   autocmd!
-  autocmd FileType markdown syntax match MarkdownInlineMath /\%(^\|[^$\\]\)\zs\$[^$\n]\+\$\ze\%([^$]\|$\)/
-  autocmd FileType markdown highlight MarkdownInlineMath guifg=#d19a66 gui=NONE
+  autocmd FileType markdown,vimwiki syntax match MarkdownInlineMath /\%(^\|[^$\\]\)\zs\$[^$\n]\+\$\ze\%([^$]\|$\)/
+  autocmd FileType markdown,vimwiki highlight MarkdownInlineMath guifg=#d19a66 gui=NONE
 augroup END
-
 
 
 set title
@@ -262,11 +261,14 @@ au BufWritePost,BufFilePost *.mom !groff -mom % -T pdf > %:r.pdf
 	map <leader>v :VimwikiIndex<CR>
 	let g:vimwiki_list = [{'path': '~/dox/wiki', 'syntax': 'markdown', 'ext': '.md'}]
 	let g:vimwiki_global_ext = 0 " don't set all .md files as vimwiki type
+
 	autocmd BufRead,BufNewFile /tmp/calcurse*,~/.calcurse/notes/* set filetype=markdown
-	autocmd BufRead,BufNewFile *.ms,*.me,*.mom,*.man set filetype=groff
-	autocmd BufRead,BufNewFile *.tex set filetype=tex
-	autocmd BufNewFile,BufFilePre,BufRead *.md set filetype=markdown
-	au BufRead,BufWinEnter,BufNewFile *.{md,mdx,mdown,mkd,mkdn,markdown,mdwn} setlocal syntax=markdown
+autocmd BufRead,BufNewFile *.ms,*.me,*.mom,*.man set filetype=groff
+autocmd BufRead,BufNewFile *.tex set filetype=tex
+
+" Keep Markdown highlighting, but don't override Vimwiki's filetype
+au BufRead,BufWinEnter,BufNewFile *.{md,mdx,mdown,mkd,mkdn,markdown,mdwn} setlocal syntax=markdown
+
 	" open folds by default in vim
 	au BufRead * normal zR
 
