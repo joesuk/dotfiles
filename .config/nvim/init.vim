@@ -25,10 +25,11 @@ Plug 'preservim/vim-markdown'
 " Enable $...$ and $$...$$ LaTeX math inside markdown
 let g:vim_markdown_math = 1
 
-" Keep the literal LaTeX source visible
+" Keep Markdown/Vimwiki concealment (links, emphasis, etc.),
+" but NEVER conceal LaTeX commands into Unicode symbols.
 let g:tex_conceal = ''
-let g:vim_markdown_conceal = 0
-set conceallevel=0
+let g:vimtex_syntax_conceal_disable = 1
+set conceallevel=2
 
 Plug 'dkarter/bullets.vim' "bullets in markdown
 " Bullets.vim
@@ -157,12 +158,16 @@ set runtimepath+=~/.config/nvim/plugged/lightline
 " colorscheme lightline_pink
 colorscheme vim
 
-" Markdown inline math: $...$
+" Markdown math highlighting.
+" Use the Syntax event so this is applied AFTER markdown syntax is loaded/reloaded.
 augroup MarkdownMathHighlight
   autocmd!
   autocmd Syntax markdown syntax match MarkdownInlineMath /\%(^\|[^$\\]\)\zs\$[^$\n]\+\$\ze\%([^$]\|$\)/
+  autocmd Syntax markdown syntax region MarkdownDisplayMath start=/\$\$/ end=/\$\$/ keepend
   autocmd Syntax markdown highlight MarkdownInlineMath guifg=#d19a66 gui=NONE
+  autocmd Syntax markdown highlight MarkdownDisplayMath guifg=#d19a66 gui=NONE
 augroup END
+
 
 set title
 "set go=a "gui options=a, needed for visual mode copy/paste to other apps
