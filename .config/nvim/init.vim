@@ -22,12 +22,25 @@ Plug 'lervag/vimtex'
 Plug 'godlygeek/tabular'
 Plug 'preservim/vim-markdown'
 
-" Enable $...$ and $$...$$ LaTeX math inside markdown
-let g:vim_markdown_math = 1
+" Math in markdown is handled by after/syntax/markdown.vim (flat orange, no
+" tex sub-syntax). Leave vim-markdown's own math off: it does
+" `syn include @tex syntax/tex.vim`, which pulls in vimtex's tex syntax and
+" its conceal rules (\Delta -> D, ^2 -> superscript, ...).
+let g:vim_markdown_math = 0
 
-" Keep the literal LaTeX source visible
+" Keep the literal LaTeX source visible.
+" NOTE: g:tex_conceal only affects the *builtin* tex syntax. vimtex ships its
+" own syntax/tex.vim and ignores it, so g:vimtex_syntax_conceal_disable is the
+" knob that actually stops \Delta from rendering as a unicode delta.
+let g:vimtex_syntax_conceal_disable = 1
 let g:tex_conceal = ''
-let g:vim_markdown_conceal = 0
+
+" Conceal for markdown-style links: [index](index) collapses to `index`.
+" This is independent of the math conceal above, so both can be had at once.
+" 'conceallevel' stays 0 globally (so tex/other filetypes are untouched) and is
+" raised per-buffer for markdown/vimwiki further down.
+let g:vim_markdown_conceal = 1
+let g:vim_markdown_conceal_code_blocks = 0
 set conceallevel=0
 
 Plug 'dkarter/bullets.vim' "bullets in markdown
@@ -157,11 +170,16 @@ set runtimepath+=~/.config/nvim/plugged/lightline
 " colorscheme lightline_pink
 colorscheme vim
 
-" Markdown inline math: $...$
-augroup MarkdownMathHighlight
+" Markdown inline math is defined in after/syntax/markdown.vim -- an
+" `autocmd Syntax markdown syntax match ...` here does NOT survive, because
+" syntax.vim's own `au Syntax * call s:SynSet()` is registered by `syntax on`
+" *after* this file's autocmds, and SynSet starts with `syn clear`.
+
+" Concealing (collapsed [foo](bar) links) only in markdown/vimwiki buffers.
+" Drop `markdown,` here if you want plain .md files left fully expanded.
+augroup MarkdownConceal
   autocmd!
-  autocmd Syntax markdown syntax match MarkdownInlineMath /\%(^\|[^$\\]\)\zs\$[^$\n]\+\$\ze\%([^$]\|$\)/
-  autocmd Syntax markdown highlight MarkdownInlineMath guifg=#d19a66 gui=NONE
+  autocmd FileType markdown,vimwiki setlocal conceallevel=2 concealcursor=
 augroup END
 
 set title
