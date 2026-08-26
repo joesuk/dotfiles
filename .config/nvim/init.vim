@@ -159,18 +159,6 @@ set runtimepath+=~/.config/nvim/plugged/lightline
 " colorscheme lightline_pink
 colorscheme vim
 
-" Markdown math highlighting.
-" Use the Syntax event so this is applied AFTER markdown syntax is loaded/reloaded.
-augroup MarkdownMathHighlight
-  autocmd!
-
-  autocmd Syntax markdown,vimwiki syntax match MarkdownInlineMath /\%(^\|[^$\\]\)\zs\$[^$\n]\+\$\ze\%([^$]\|$\)/
-  autocmd Syntax markdown,vimwiki syntax region MarkdownDisplayMath start=/\$\$/ end=/\$\$/ keepend
-
-  autocmd Syntax markdown,vimwiki highlight MarkdownInlineMath guifg=#d19a66 gui=NONE
-  autocmd Syntax markdown,vimwiki highlight MarkdownDisplayMath guifg=#d19a66 gui=NONE
-augroup END
-
 
 set title
 "set go=a "gui options=a, needed for visual mode copy/paste to other apps
@@ -204,6 +192,21 @@ set ma
 	syntax on
 	set encoding=utf-8
 	set number relativenumber
+
+" Markdown math highlighting.
+" Use the Syntax event so this is applied AFTER markdown syntax is loaded/reloaded.
+augroup MarkdownMathHighlight
+  autocmd!
+
+  autocmd Syntax markdown,vimwiki syntax match MarkdownInlineMath /\%(^\|[^$\\]\)\zs\$[^$\n]\+\$\ze\%([^$]\|$\)/
+  autocmd Syntax markdown,vimwiki syntax region MarkdownDisplayMath start=/\$\$/ end=/\$\$/ keepend
+
+  autocmd Syntax markdown,vimwiki highlight MarkdownInlineMath guifg=#d19a66 gui=NONE
+  autocmd Syntax markdown,vimwiki highlight MarkdownDisplayMath guifg=#d19a66 gui=NONE
+augroup END
+
+
+
 " Enable autocompletion:
 	set wildmode=longest,list,full
 " Disables automatic commenting on newline:
