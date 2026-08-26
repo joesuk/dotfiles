@@ -30,6 +30,7 @@ let g:vim_markdown_math = 1
 let g:tex_conceal = ''
 let g:vimtex_syntax_conceal_disable = 1
 set conceallevel=2
+let g:vimwiki_conceallevel = 2
 
 Plug 'dkarter/bullets.vim' "bullets in markdown
 " Bullets.vim
