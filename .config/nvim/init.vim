@@ -160,10 +160,9 @@ colorscheme vim
 " Markdown inline math: $...$
 augroup MarkdownMathHighlight
   autocmd!
-  autocmd FileType markdown,vimwiki syntax match MarkdownInlineMath /\%(^\|[^$\\]\)\zs\$[^$\n]\+\$\ze\%([^$]\|$\)/
-  autocmd FileType markdown,vimwiki highlight MarkdownInlineMath guifg=#d19a66 gui=NONE
+  autocmd Syntax markdown syntax match MarkdownInlineMath /\%(^\|[^$\\]\)\zs\$[^$\n]\+\$\ze\%([^$]\|$\)/
+  autocmd Syntax markdown highlight MarkdownInlineMath guifg=#d19a66 gui=NONE
 augroup END
-
 
 set title
 "set go=a "gui options=a, needed for visual mode copy/paste to other apps
