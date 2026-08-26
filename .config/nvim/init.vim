@@ -163,10 +163,12 @@ colorscheme vim
 " Use the Syntax event so this is applied AFTER markdown syntax is loaded/reloaded.
 augroup MarkdownMathHighlight
   autocmd!
-  autocmd Syntax markdown syntax match MarkdownInlineMath /\%(^\|[^$\\]\)\zs\$[^$\n]\+\$\ze\%([^$]\|$\)/
-  autocmd Syntax markdown syntax region MarkdownDisplayMath start=/\$\$/ end=/\$\$/ keepend
-  autocmd Syntax markdown highlight MarkdownInlineMath guifg=#d19a66 gui=NONE
-  autocmd Syntax markdown highlight MarkdownDisplayMath guifg=#d19a66 gui=NONE
+
+  autocmd Syntax markdown,vimwiki syntax match MarkdownInlineMath /\%(^\|[^$\\]\)\zs\$[^$\n]\+\$\ze\%([^$]\|$\)/
+  autocmd Syntax markdown,vimwiki syntax region MarkdownDisplayMath start=/\$\$/ end=/\$\$/ keepend
+
+  autocmd Syntax markdown,vimwiki highlight MarkdownInlineMath guifg=#d19a66 gui=NONE
+  autocmd Syntax markdown,vimwiki highlight MarkdownDisplayMath guifg=#d19a66 gui=NONE
 augroup END
 
 
