@@ -26,7 +26,7 @@
 POMO_DIR="$HOME/dox/pomo"
 WORK_LOG="$POMO_DIR/work.log"
 STATE_FILE="$POMO_DIR/state"
-DAY_CUTOFF=9  # 9am
+DAY_CUTOFF=8  # 9am
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'

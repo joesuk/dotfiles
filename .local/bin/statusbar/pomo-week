@@ -6,7 +6,7 @@
 
 WORK_LOG="$HOME/dox/pomo/work.log"
 STATE_FILE="$HOME/dox/pomo/state"
-DAY_CUTOFF=9
+DAY_CUTOFF=8
 
 dow=$(date +%u)
 hour=$(date +%H)
