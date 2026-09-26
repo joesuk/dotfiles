@@ -6,7 +6,7 @@
 #   Given a directory: choose random image for the laptop/internal wallpaper
 #   In dual monitor mode:
 #       eDP-1 gets ~/.local/share/bg.png
-#       DP-1  gets ~/.local/share/1440.png
+#       any other active output (DP-1, DP-3, ...) gets ~/.local/share/1440.jpg
 
 bgloc="$HOME/.local/share/bg.png"
 extbgloc="$HOME/.local/share/1440.jpg"
@@ -40,33 +40,11 @@ if [ -n "$1" ]; then
     esac
 fi
 
-# Check whether DP-1 is currently active.
-dual_monitor() {
-    xrandr --query | grep -q '^DP-1 connected' &&
-    xrandr --query | grep -q '^DP-1 connected [0-9]'
-}
-
-if dual_monitor; then
-    xwallpaper \
-        --output eDP-1 --zoom "$bgloc" \
-        --output DP-1  --zoom "$extbgloc"
-else
-    xwallpaper \
-        --output eDP-1 --zoom "$bgloc"
-fi
-
-
-# Check whether DP-3 is currently active.
-dual_monitor() {
-    xrandr --query | grep -q '^DP-3 connected' &&
-    xrandr --query | grep -q '^DP-3 connected [0-9]'
-}
-
-if dual_monitor; then
-    xwallpaper \
-        --output eDP-1 --zoom "$bgloc" \
-        --output DP-3  --zoom "$extbgloc"
-else
-    xwallpaper \
-        --output eDP-1 --zoom "$bgloc"
-fi
+# eDP-1 gets $bgloc; every other output that is currently active (has a
+# geometry after "connected", e.g. "DP-3 connected 2560x1080+2256+0") gets
+# $extbgloc. One xwallpaper call, so no block can overwrite an earlier one.
+set -- --output eDP-1 --zoom "$bgloc"
+for out in $(xrandr --query | grep -E '^[^ ]+ connected( primary)? [0-9]' | awk '$1 != "eDP-1" { print $1 }'); do
+    set -- "$@" --output "$out" --zoom "$extbgloc"
+done
+xwallpaper "$@"
