@@ -49,7 +49,10 @@ remaps &
 # symlink hosts
 #sudo ln -f $HOME/.local/share/hosts /etc/hosts &
 
-autostart="mpd xcompmgr dunst unclutter pipewire remapd"
+# dunst is deliberately not here: xinitrc starts dwm under its own dbus-launch
+# session bus, so a dunst started here lands on a different bus and a second
+# dunst gets dbus-activated anyway. Let dbus activation own it.
+autostart="mpd xcompmgr unclutter pipewire remapd"
 
 for program in $autostart; do
 	pidof -sx "$program" || "$program" &
