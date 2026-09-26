@@ -17,9 +17,9 @@ static const Block blocks[] = {
 	 /*{"",	"sb-finance",				80000,	21},*/
 	/*{"",	"sb-weather",	18000,	5},*/
 	/*{"",	"sb-torrent",	20,	7},*/
-	  {"",	"sb-days",	10000,	16},
+	  /*{"",	"sb-days",	10000,	16},*/
 	  {"",	"pomo-week",	60,	16},
-	  {"",	"sb-nettraf",	1,	16},
+	  {"",	"sb-nettraf",	5,	16},
 	 {"",	"sb-memory",	10,	14},
 	 {"",	"sb-cpu",		10,	18},
 	 {"",	"sb-load",		10,	18},
