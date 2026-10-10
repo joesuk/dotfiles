@@ -1,8 +1,14 @@
 #!/bin/bash
 
 # Rerun the remaps script whenever a new input device is added.
+#
+# Match the "add" action on the input subsystem. bind/unbind are only ever
+# emitted on the (usb) and (hid) parent devices, never on (input), so a filter
+# keyed on bind misses the builtin keyboard (platform/i8042/serio0) and
+# touchpad (i2c-PIXA3854:00) entirely -- they have no usb parent to bind.
 
 while :; do
 	remaps
-	grep -qP -m1 '[^un]bind' <(udevadm monitor -u -t seat -s input)
+	grep -qP -m1 '^UDEV\s+\[[\d.]+\]\s+add\s' <(udevadm monitor -u -t seat -s input)
+	sleep 1 # let X finish registering the device before remaps runs
 done
