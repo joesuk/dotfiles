@@ -101,3 +101,11 @@ alias \
 # pomo log -- pull work.log off Drive and merge it into ~/dox/pomo/work.log
 alias pomosync="pomo-sync"
 
+# icloud notes -- strictly on demand, nothing runs in the background.
+# --vault spelled out so these do not depend on ICLOUD_NOTES_VAULT being in
+# the environment: a shell from before the profile set it would otherwise
+# fall back to the QStandardPaths default, ~/Documents/icloud-notes.
+alias \
+	icsync="icloud-notes --vault $HOME/dox/icloud-notes sync" \
+	icsyncn="icloud-notes --vault $HOME/dox/icloud-notes push --dry-run" \
+	icnotes="icloud-notes --vault $HOME/dox/icloud-notes"
