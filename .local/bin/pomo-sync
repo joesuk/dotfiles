@@ -1,0 +1,67 @@
+#!/bin/sh
+# Sync ~/dox/pomo/work.log with the copy kept on Google Drive.
+#
+# Pulls "pomo/work.log" off Drive with gdrive-sync -- the same one-file pull
+# as `gsync pomo/work.log` -- which lands it at
+# ~/dox/mac-documents/pomo/work.log, then merges that into the pomo repo's
+# work.log and drops duplicate lines (first occurrence kept, order
+# preserved). The pulled file is left alone: it is a Drive mirror, not a
+# download, and the next pull overwrites it anyway.
+#
+# Usage, from anywhere:
+#   pomo-sync         pull from Drive, then merge
+#   pomo-sync -n      skip the pull, merge what is mirrored now
+#   pomo-sync FILE    skip the pull, merge FILE instead
+
+dst="$HOME/dox/pomo/work.log"
+mirror="${GDRIVE_LOCAL:-$HOME/dox/mac-documents}/pomo/work.log"
+remote="pomo/work.log"
+
+pull=1
+case "$1" in
+-n | --no-pull) pull=0; shift ;;
+-*) echo "pomo-sync: unknown option '$1' (try -n)" >&2; exit 2 ;;
+esac
+
+if [ -n "$1" ]; then
+	src="$1"
+	pull=0
+else
+	src="$mirror"
+fi
+
+[ -f "$dst" ] || { echo "no such file: $dst" >&2; exit 1; }
+
+if [ "$pull" -eq 1 ]; then
+	command -v gdrive-sync >/dev/null 2>&1 ||
+		{ echo "pomo-sync: gdrive-sync is not in PATH" >&2; exit 1; }
+	gdrive-sync "$remote" ||
+		{ echo "pomo-sync: pull failed, nothing merged" >&2; exit 1; }
+fi
+
+[ -f "$src" ] || { echo "no such file: $src" >&2; exit 1; }
+
+before=$(wc -l < "$dst")
+pulled=$(wc -l < "$src")
+cp "$dst" "$dst.bak"
+
+# Lines on Drive we have never seen. The mirror is a rolling window that
+# overlaps what we already hold, so listing every duplicate the way this
+# script used to would print hundreds of lines on every run.
+new=$(grep -Fxv -f "$dst" "$src" || true)
+
+# ensure dst ends with a newline before appending
+[ -n "$(tail -c1 "$dst")" ] && echo >> "$dst"
+cat "$src" >> "$dst"
+
+awk '!seen[$0]++' "$dst" > "$dst.tmp" && mv "$dst.tmp" "$dst"
+after=$(wc -l < "$dst")
+
+echo "$dst: $before -> $after lines (backup at $dst.bak)"
+echo "source: $src ($pulled lines, $((before + pulled - after)) duplicate(s) dropped)"
+if [ -n "$new" ]; then
+	echo "new entries:"
+	echo "$new" | sed 's/^/    /'
+else
+	echo "already up to date -- nothing new on Drive"
+fi
