@@ -1,3 +1,6 @@
 #!/bin/sh
 
-echo "f$((($(date +%s)-$(date +%s --date "2026-10-31"))/(3600*24)))"
+now=$(date +%s)
+days() { echo $(( (now - $(date +%s --date "$1")) / (3600*24) )); }
+
+echo "f$(days 2026-10-31)|m$(days 2026-10-31)|s$(days 2026-11-01)"
