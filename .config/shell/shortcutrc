@@ -54,3 +54,4 @@ cfl="$EDITOR $HOME/.config/lf/lfrc" \
 cfL="$EDITOR $HOME/.config/lf/scope" \
 cfX="$EDITOR $HOME/.config/sxiv/exec/key-handler" \
 cfh="sudo $EDITOR $HOME/.local/share/hosts" \
+airpods="bt-headphones airpods connect" \

@@ -1,0 +1,119 @@
+#!/bin/sh
+# bt-headphones — connect/disconnect Bluetooth headphones deterministically.
+# usage: bt-headphones [bose|airpods] [connect|disconnect|toggle|pair|status]
+#        (default device: bose "Lullaby Pie"; default action: toggle)
+#
+# Known failure modes handled here:
+#  - hci0 comes back rfkill soft-blocked at random (no sudo needed to unblock)
+#  - plain `bluetoothctl pair` bonds over LE, leaving no key for the audio link;
+#    `pair` below forces classic (BR/EDR) transport
+#  - bluetoothctl exits when piped stdin closes, so scans need kept-open stdin
+
+# NAME is for messages, SINK is the substring matched in `wpctl status`,
+# PAIRHINT says how to put the device in pairing mode.
+case "$1" in
+    airpods|ap)
+        shift
+        ADDR=20:52:1D:AE:98:79
+        DEV=airpods
+        NAME="AirPods Pro"
+        SINK="AirPods Pro"
+        PAIRHINT="lid open, double-tap the front of the case until it flashes white" ;;
+    *)
+        [ "$1" = bose ] && shift
+        ADDR=60:AB:D2:42:8D:90
+        DEV=bose
+        NAME="Lullaby Pie"
+        SINK="Lullaby Pie"
+        PAIRHINT="hold switch at BT icon ~3s" ;;
+esac
+
+say() { echo "$NAME: $1"; command -v notify-send >/dev/null 2>&1 && notify-send "$NAME" "$1"; }
+connected() { bluetoothctl info "$ADDR" 2>/dev/null | grep -q 'Connected: yes'; }
+paired()    { bluetoothctl info "$ADDR" 2>/dev/null | grep -q 'Paired: yes'; }
+
+radio_on() {
+    rfkill unblock bluetooth 2>/dev/null
+    bluetoothctl power on >/dev/null 2>&1
+}
+
+set_default_sink() {
+    i=0
+    while [ $i -lt 20 ]; do
+        id=$(wpctl status 2>/dev/null | sed -n '/Sinks:/,/Sources:/p' | grep -F "$SINK" | grep -o '[0-9]\+\.' | head -1 | tr -d .)
+        if [ -n "$id" ]; then
+            wpctl set-default "$id" && wpctl set-mute "$id" 0
+            return 0
+        fi
+        sleep 0.5; i=$((i+1))
+    done
+    return 1
+}
+
+do_connect() {
+    radio_on
+    if connected; then
+        set_default_sink; say "already connected"; return 0
+    fi
+    # bluetoothctl's own connect blocks for the full --timeout even after
+    # success, so run it in the background and poll until the link is up.
+    tmp=$(mktemp)
+    bluetoothctl --timeout 20 connect "$ADDR" >"$tmp" 2>&1 &
+    bgpid=$!
+    i=0
+    while [ $i -lt 44 ] && ! connected && kill -0 "$bgpid" 2>/dev/null; do
+        sleep 0.5; i=$((i+1))
+    done
+    if connected; then kill "$bgpid" 2>/dev/null; else wait "$bgpid" 2>/dev/null; fi
+    out=$(cat "$tmp"); rm -f "$tmp"
+    if connected; then
+        if set_default_sink; then say "connected, set as default output"; else say "connected, but no audio sink appeared"; fi
+        return 0
+    fi
+    case "$out" in
+        *key-missing*|*AuthenticationFailed*|*"not available"*)
+            say "pairing is stale. Put headphones in pairing mode ($PAIRHINT), then run: $(basename "$0") $DEV pair"
+            return 2 ;;
+        *)
+            err=$(printf '%s\n' "$out" | grep -i -E 'fail|error' | tail -1)
+            say "connect failed: ${err:-no response}. Are the headphones on and in range?"
+            return 1 ;;
+    esac
+}
+
+do_disconnect() {
+    bluetoothctl disconnect "$ADDR" >/dev/null 2>&1
+    say "disconnected"
+}
+
+do_pair() {
+    radio_on
+    bluetoothctl remove "$ADDR" >/dev/null 2>&1
+    say "scanning over classic Bluetooth and pairing (headphones must be in pairing mode)..."
+    (
+        printf 'pairable on\nagent on\ndefault-agent\nmenu scan\ntransport bredr\nback\nscan on\n'; sleep 8
+        printf 'pair %s\n' "$ADDR"; sleep 20
+        printf 'trust %s\nscan off\nexit\n' "$ADDR"
+    ) | bluetoothctl >/dev/null 2>&1
+    if paired; then
+        do_connect
+    else
+        say "pairing failed. Re-enter pairing mode ($PAIRHINT) and run: $(basename "$0") $DEV pair"
+        return 1
+    fi
+}
+
+do_status() {
+    rfkill list bluetooth | grep -E 'blocked'
+    bluetoothctl info "$ADDR" 2>&1 | grep -E 'Paired|Trusted|Connected|not available'
+    wpctl status 2>/dev/null | sed -n '/Sinks:/,/Sources:/p' | grep -E '[0-9]+\.'
+}
+
+case "${1:-toggle}" in
+    connect|on)     do_connect ;;
+    disconnect|off) do_disconnect ;;
+    toggle)         if connected; then do_disconnect; else do_connect; fi ;;
+    pair)           do_pair ;;
+    status)         do_status ;;
+    *) echo "usage: $(basename "$0") [bose|airpods] [connect|disconnect|toggle|pair|status]"; exit 1 ;;
+esac
