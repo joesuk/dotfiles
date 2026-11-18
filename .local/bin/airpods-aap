@@ -1,0 +1,105 @@
+#!/usr/bin/python3
+# airpods-aap — talk to AirPods over Apple's accessory protocol (AAP, L2CAP PSM 0x1001).
+# usage: airpods-aap ADDR battery|mode|status
+#        airpods-aap ADDR set off|anc|transparency|adaptive
+#
+# Needs the AirPods already connected over classic Bluetooth, and the system
+# python (Homebrew's python3 is built without AF_BLUETOOTH).
+# Protocol notes come from the LibrePods project's reverse engineering.
+
+import socket
+import sys
+import time
+
+HANDSHAKE = bytes.fromhex("00000400010002000000000000000000")
+NOTIFY = bytes.fromhex("040004000f00ffffffff")
+BATTERY_HDR = bytes.fromhex("040004000400")
+MODE_HDR = bytes.fromhex("0400040009000d")
+
+MODES = {1: "off", 2: "anc", 3: "transparency", 4: "adaptive"}
+MODE_IDS = {v: k for k, v in MODES.items()}
+PARTS = {0x01: "single", 0x02: "right", 0x04: "left", 0x08: "case"}
+STATES = {0x01: "charging", 0x02: "discharging", 0x04: "disconnected"}
+
+
+def parse_battery(pkt):
+    out = []
+    for i in range(pkt[6]):
+        part, _, level, state, _ = pkt[7 + 5 * i:12 + 5 * i]
+        name = PARTS.get(part, hex(part))
+        if state == 0x04:
+            out.append(f"{name}: n/a")
+        else:
+            out.append(f"{name}: {level}%" + (" (charging)" if state == 0x01 else ""))
+    return out
+
+
+def listen(sock, want_battery, want_mode, timeout=6.0, target=None):
+    """Read packets until everything wanted has arrived. Returns (battery, mode)."""
+    battery = mode = None
+    end = time.time() + timeout
+    while time.time() < end:
+        sock.settimeout(max(0.1, end - time.time()))
+        try:
+            pkt = sock.recv(1024)
+        except socket.timeout:
+            break
+        if pkt.startswith(BATTERY_HDR) and len(pkt) >= 7:
+            battery = parse_battery(pkt)
+        elif pkt.startswith(MODE_HDR) and len(pkt) >= 8:
+            mode = pkt[7]
+        have_mode = mode is not None and (target is None or mode == target)
+        if (battery or not want_battery) and (have_mode or not want_mode):
+            break
+    return battery, mode
+
+
+def main():
+    if len(sys.argv) < 3:
+        sys.exit("usage: airpods-aap ADDR battery|mode|status|set off|anc|transparency|adaptive")
+    addr, cmd = sys.argv[1], sys.argv[2]
+    target = None
+    if cmd == "set":
+        if len(sys.argv) < 4 or sys.argv[3] not in MODE_IDS:
+            sys.exit("usage: airpods-aap ADDR set off|anc|transparency|adaptive")
+        target = MODE_IDS[sys.argv[3]]
+    elif cmd not in ("battery", "mode", "status"):
+        sys.exit("usage: airpods-aap ADDR battery|mode|status|set MODE")
+
+    sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP)
+    sock.settimeout(6)
+    try:
+        sock.connect((addr, 0x1001))
+    except OSError as e:
+        sys.exit(f"cannot reach AirPods ({e.strerror or e}); are they connected?")
+    try:
+        sock.send(HANDSHAKE)
+        time.sleep(0.3)
+        sock.send(NOTIFY)
+        if cmd == "set":
+            # let the initial state burst arrive first, then change the mode
+            _, before = listen(sock, False, True, timeout=3)
+            if before == target:
+                print(f"mode: {MODES[target]} (unchanged)")
+                return
+            sock.send(MODE_HDR + bytes([target, 0, 0, 0]))
+            _, after = listen(sock, False, True, timeout=4, target=target)
+            if after == target:
+                print(f"mode: {MODES[target]}")
+            else:
+                now = MODES.get(after if after is not None else before, "unknown")
+                sys.exit(f"mode not changed (still {now})")
+            return
+        battery, mode = listen(sock, cmd in ("battery", "status"), cmd in ("mode", "status"))
+        if cmd in ("battery", "status"):
+            print("\n".join(battery) if battery else "battery: no report")
+        if cmd in ("mode", "status"):
+            print("mode: " + (MODES.get(mode, f"unknown ({mode})") if mode is not None else "no report"))
+        if (cmd != "mode" and not battery) or (cmd != "battery" and mode is None):
+            sys.exit(1)
+    finally:
+        sock.close()
+
+
+if __name__ == "__main__":
+    main()

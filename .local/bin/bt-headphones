@@ -1,6 +1,7 @@
 #!/bin/sh
 # bt-headphones — connect/disconnect Bluetooth headphones deterministically.
 # usage: bt-headphones [bose|airpods] [connect|disconnect|toggle|pair|status]
+#        bt-headphones airpods [battery|mode|anc|transparency|adaptive|anc-off]
 #        (default device: bose "Lullaby Pie"; default action: toggle)
 #
 # Known failure modes handled here:
@@ -109,11 +110,28 @@ do_status() {
     wpctl status 2>/dev/null | sed -n '/Sinks:/,/Sources:/p' | grep -E '[0-9]+\.'
 }
 
+# AirPods-only extras (battery, listening mode) go through airpods-aap.
+do_aap() {
+    if [ "$DEV" != airpods ]; then echo "$1 is only supported for airpods"; return 1; fi
+    if ! connected; then say "not connected. Run: $(basename "$0") airpods connect"; return 1; fi
+    shift
+    out=$(airpods-aap "$ADDR" "$@" 2>&1); rc=$?
+    say "$(printf '%s' "$out" | tr '\n' ',' | sed 's/,/, /g')"
+    return $rc
+}
+
 case "${1:-toggle}" in
     connect|on)     do_connect ;;
     disconnect|off) do_disconnect ;;
     toggle)         if connected; then do_disconnect; else do_connect; fi ;;
     pair)           do_pair ;;
     status)         do_status ;;
-    *) echo "usage: $(basename "$0") [bose|airpods] [connect|disconnect|toggle|pair|status]"; exit 1 ;;
+    battery)        do_aap battery battery ;;
+    mode)           do_aap mode mode ;;
+    anc|nc)         do_aap anc set anc ;;
+    transparency|trans) do_aap transparency set transparency ;;
+    adaptive)       do_aap adaptive set adaptive ;;
+    anc-off)        do_aap anc-off set off ;;
+    *) echo "usage: $(basename "$0") [bose|airpods] [connect|disconnect|toggle|pair|status]"
+       echo "       $(basename "$0") airpods [battery|mode|anc|transparency|adaptive|anc-off]"; exit 1 ;;
 esac
