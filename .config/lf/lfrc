@@ -136,6 +136,30 @@ cmd bulkrename ${{
     lf -remote "send $id unselect"
 }}
 
+# Size the middle column to fit the longest filename in the current directory,
+# giving the leftover width to the preview. Runs on cd, resize and hidden toggle.
+cmd autoratios &{{
+	IFS=:
+	set -- -mindepth 1 -maxdepth 1
+	if [ "$lf_hidden" != true ]; then
+		for g in $lf_hiddenfiles; do
+			case $g in '!'*) ;; *) set -- "$@" ! -name "$g" ;; esac
+		done
+	fi
+	longest=$(find -L . "$@" -printf '%f\n' 2>/dev/null | wc -L)
+	tot=$((lf_width - 2))                  # two column separators
+	left=$((tot / 6))                      # parent dir column, as in 1:2:3
+	mid=$((longest + 8))                   # icon + padding around the name
+	max=$((tot / 2))                       # never squeeze the preview below half
+	[ "$mid" -lt 12 ] && mid=12
+	[ "$mid" -gt "$max" ] && mid=$max
+	new="$left:$mid:$((tot - left - mid))"
+	[ "$new" = "$lf_ratios" ] || lf -remote "send $id set ratios $new"
+}}
+cmd on-cd autoratios
+cmd on-redraw autoratios
+autoratios
+
 # Bindings
 map <c-f> $lf -remote "send $id select \"$(fzf)\""
 map J $lf -remote "send $id cd $(sed -e 's/\s*#.*//' -e '/^$/d' -e 's/^\S*\s*//' ${XDG_CONFIG_HOME:-$HOME/.config}/shell/bm-dirs | fzf)"
@@ -147,7 +171,7 @@ map C copyto
 map M moveto
 map <c-n> push :mkdir<space>""<left>
 map <c-r> reload
-map <c-s> set hidden!
+map <c-s> :set hidden!; autoratios
 map <c-g> $git pull origin main
 map <enter> shell
 map x $$f
