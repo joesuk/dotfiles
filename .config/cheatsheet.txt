@@ -1,0 +1,59 @@
+# Keybind cheatsheet, shown while Super is held down (see ~/.local/bin/super-cheatsheet).
+#
+# Format:
+#   [Section name]
+#   keys    description        (two or more spaces, or a tab, between them)
+# Lines starting with # are ignored. Edits show up the next time you hold Super.
+
+[Windows]
+Mod+J/K              Move window down/up the stack
+Mod+v                Jump to master window
+Mod+z/x              Increase/decrease gaps
+Mod+a                Toggle gaps
+Mod+A                Reset gaps
+Ctrl+;               Clipboard history
+
+[Layouts]
+Mod+T                Bottom stack
+Mod+F                Floating
+Mod+Y                Dwindle
+Mod+i                Centered master
+Mod+I                Centered floating master
+Mod+Ctrl+h/l         Centered master: shift side balance
+
+[Programs]
+Mod+R                htop
+Mod+E                abook
+Mod+m                ncmpcpp
+Mod+W                nmtui (wifi)
+Mod+Shift+Enter      Dropdown terminal
+
+[System]
+Mod+F3               Select display
+Mod+Shift+F3         Screenshot
+Mod+F5               Toggle X colorscheme
+Mod+Shift+F5         Toggle redshift
+Mod+F6               Transmission
+Mod+F7               Toggle transmission daemon
+Mod+F8               Check mail
+Mod+F9               Mount drive
+Mod+Shift+F9         Unmount drive
+Mod+F11              Webcam
+Mod+`                Emoji picker
+Mod+Insert           Type a snippet
+
+[Audio]
+Mod+p                Toggle pause
+Mod+P                Force pause everything
+Mod+. / Mod+,        Next / previous track
+Mod+<                Restart track
+Mod+>                Toggle playlist looping
+Mod+[ / Mod+]        Back / forward 10s (Shift: 1 min)
+Mod+- / Mod++        Volume down / up (Shift: bigger step)
+Mod+M                Mute
+
+[Recording]
+PrintScreen          Screenshot
+Shift+PrintScreen    Screenshot an area
+Mod+PrintScreen      Recording menu
+Mod+ScrollLock       Toggle screenkey

@@ -1,0 +1,274 @@
+#!/usr/bin/python3
+"""Show a keybind cheatsheet overlay while Super is held down on its own.
+
+Reads ~/.config/cheatsheet.txt (override with $CHEATSHEET). Listens to raw key
+events through `xinput test-xi2 --root`, which only observes and never grabs,
+so the window manager's bindings are unaffected. The overlay is an
+override-redirect window, so the window manager does not manage or focus it.
+"""
+import ctypes
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+
+SHEET = os.environ.get("CHEATSHEET") or os.path.join(
+    os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "cheatsheet.txt"
+)
+HOLD_MS = 600          # how long Super must be held alone before the sheet appears
+MAX_COLUMNS = 6
+PRESS = ("RawKeyPress", "RawButtonPress", "RawTouchBegin")
+
+
+def super_keycodes():
+    """Keycodes bound to mod4, from `xmodmap -pm`."""
+    try:
+        out = subprocess.run(["xmodmap", "-pm"], capture_output=True, text=True).stdout
+    except OSError:
+        out = ""
+    for line in out.splitlines():
+        if line.startswith("mod4"):
+            codes = {int(c, 16) for c in re.findall(r"\(0x([0-9a-fA-F]+)\)", line)}
+            if codes:
+                return codes
+    return {133, 134}
+
+
+def colors():
+    c = {"bg": "#1d2021", "fg": "#ebdbb2", "key": "#fabd2f", "head": "#83a598", "dim": "#665c54"}
+    try:
+        with open(os.path.expanduser("~/.cache/wal/colors.json")) as f:
+            wal = json.load(f)
+        c["bg"] = wal["special"]["background"]
+        c["fg"] = wal["special"]["foreground"]
+        c["key"] = wal["colors"]["color3"]
+        c["head"] = wal["colors"]["color4"]
+        c["dim"] = wal["colors"]["color8"]
+    except (OSError, KeyError, ValueError):
+        pass
+    return c
+
+
+def parse_sheet():
+    """Return [(section, [(keys, description), ...]), ...]."""
+    sections = []
+    try:
+        with open(SHEET, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError as e:
+        return [("Cheatsheet", [("error", str(e))])]
+    for line in lines:
+        line = line.rstrip()
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        m = re.fullmatch(r"\s*\[(.+)\]\s*", line)
+        if m:
+            sections.append((m.group(1), []))
+            continue
+        parts = re.split(r"\t+|\s{2,}", line.strip(), maxsplit=1)
+        if not sections:
+            sections.append(("Keys", []))
+        sections[-1][1].append((parts[0], parts[1].strip() if len(parts) > 1 else ""))
+    return [s for s in sections if s[1]]
+
+
+def split_columns(sections, n):
+    """Spread whole sections over n columns, keeping order and balancing height."""
+    heights = [len(rows) + 2 for _, rows in sections]
+    target = sum(heights) / n
+    cols, cur, used = [], [], 0
+    for sec, h in zip(sections, heights):
+        if cur and len(cols) < n - 1 and used + h / 2 > target:
+            cols.append(cur)
+            cur, used = [], 0
+        cur.append(sec)
+        used += h
+    cols.append(cur)
+    return cols
+
+
+class Sheet:
+    def __init__(self):
+        self.win = None
+        self.mtime = None
+        self.geom = None
+        c = colors()
+        css = f"""
+        window {{ background-color: {c['bg']}; }}
+        #frame {{ border: 2px solid {c['head']}; padding: 18px 22px; }}
+        label {{ color: {c['fg']}; font-family: monospace; font-size: 10pt; }}
+        .key {{ color: {c['key']}; font-weight: bold; }}
+        .head {{ color: {c['head']}; font-weight: bold; font-size: 11pt; }}
+        """
+        provider = Gtk.CssProvider()
+        provider.load_from_data(css.encode())
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+    def monitor_geometry(self):
+        display = Gdk.Display.get_default()
+        _, x, y = display.get_default_seat().get_pointer().get_position()
+        g = display.get_monitor_at_point(x, y).get_geometry()
+        return (g.x, g.y, g.width, g.height)
+
+    def build(self, sections, ncols):
+        win = Gtk.Window(type=Gtk.WindowType.POPUP)
+        win.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
+        frame = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=36)
+        frame.set_name("frame")
+        for column in split_columns(sections, ncols):
+            grid = Gtk.Grid(column_spacing=14, row_spacing=1)
+            grid.set_valign(Gtk.Align.START)
+            row = 0
+            for title, binds in column:
+                head = Gtk.Label(label=title, xalign=0)
+                head.get_style_context().add_class("head")
+                if row:
+                    head.set_margin_top(12)
+                head.set_margin_bottom(3)
+                grid.attach(head, 0, row, 2, 1)
+                row += 1
+                for keys, desc in binds:
+                    k = Gtk.Label(label=keys, xalign=0)
+                    k.get_style_context().add_class("key")
+                    d = Gtk.Label(label=desc, xalign=0)
+                    d.set_ellipsize(Pango.EllipsizeMode.END)
+                    d.set_width_chars(min(len(desc), 44))
+                    d.set_max_width_chars(44)
+                    grid.attach(k, 0, row, 1, 1)
+                    grid.attach(d, 1, row, 1, 1)
+                    row += 1
+            frame.pack_start(grid, False, False, 0)
+        win.add(frame)
+        frame.show_all()
+        return win
+
+    def rebuild(self, geom):
+        sections = parse_sheet()
+        _, _, mw, mh = geom
+        win = None
+        for n in range(1, MAX_COLUMNS + 1):
+            if win:
+                win.destroy()
+            win = self.build(sections, min(n, max(len(sections), 1)))
+            w, h = win.get_preferred_size()[1].width, win.get_preferred_size()[1].height
+            if h <= mh * 0.92 or w > mw * 0.95:
+                break
+        if self.win:
+            self.win.destroy()
+        self.win = win
+
+    def show(self):
+        geom = self.monitor_geometry()
+        try:
+            mtime = os.stat(SHEET).st_mtime
+        except OSError:
+            mtime = None
+        if self.win is None or mtime != self.mtime or geom[2:] != (self.geom or geom)[2:]:
+            self.rebuild(geom)
+            self.mtime = mtime
+        self.geom = geom
+        size = self.win.get_preferred_size()[1]
+        mx, my, mw, mh = geom
+        self.win.move(mx + max((mw - size.width) // 2, 0), my + max((mh - size.height) // 2, 0))
+        self.win.show()
+
+    def hide(self):
+        if self.win:
+            self.win.hide()
+
+
+class Watcher:
+    """Tracks Super: show after it is held alone for HOLD_MS, hide on anything else."""
+
+    def __init__(self, sheet):
+        self.sheet = sheet
+        self.supers = super_keycodes()
+        self.down = set()       # super keycodes currently held
+        self.timer = None
+        self.visible = False
+
+    def cancel(self):
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = None
+        if self.visible:
+            self.sheet.hide()
+            self.visible = False
+
+    def fire(self):
+        self.timer = None
+        self.sheet.show()
+        self.visible = True
+        return False
+
+    def event(self, kind, detail):
+        is_super = kind in ("RawKeyPress", "RawKeyRelease") and detail in self.supers
+        if is_super and kind == "RawKeyPress":
+            if detail not in self.down:
+                self.down.add(detail)
+                self.cancel()
+                self.timer = GLib.timeout_add(HOLD_MS, self.fire)
+        elif is_super:
+            self.down.discard(detail)
+            if not self.down:
+                self.cancel()
+        elif kind in PRESS:
+            self.cancel()       # Super is being used for a real binding
+        return False
+
+
+def reader(proc, watcher):
+    kind = None
+    for line in proc.stdout:
+        if line.startswith("EVENT type"):
+            m = re.search(r"\((\w+)\)", line)
+            kind = m.group(1) if m else None
+            if kind == "RawTouchBegin":
+                GLib.idle_add(watcher.event, kind, 0)
+                kind = None
+            elif kind not in ("RawKeyPress", "RawKeyRelease", "RawButtonPress"):
+                kind = None
+        elif kind and line.startswith("    detail:"):
+            GLib.idle_add(watcher.event, kind, int(line.split()[1]))
+            kind = None
+    GLib.idle_add(Gtk.main_quit)    # xinput exited (X went away)
+
+
+def die_with_parent():
+    ctypes.CDLL("libc.so.6").prctl(1, signal.SIGTERM)   # PR_SET_PDEATHSIG
+
+
+def main():
+    if "--show" in sys.argv:        # preview the sheet for a few seconds and exit
+        sheet = Sheet()
+        sheet.show()
+        GLib.timeout_add_seconds(int(os.environ.get("CHEATSHEET_PREVIEW_SECS", "5")), Gtk.main_quit)
+        Gtk.main()
+        return
+    proc = subprocess.Popen(
+        ["xinput", "test-xi2", "--root"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, preexec_fn=die_with_parent,
+    )
+    watcher = Watcher(Sheet())
+    threading.Thread(target=reader, args=(proc, watcher), daemon=True).start()
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, Gtk.main_quit)
+    try:
+        Gtk.main()
+    finally:
+        proc.terminate()
+
+
+if __name__ == "__main__":
+    main()
