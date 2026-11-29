@@ -6,10 +6,10 @@
 #   Given a directory: choose random image for the laptop/internal wallpaper
 #   In dual monitor mode:
 #       eDP-1 gets ~/.local/share/bg.png
-#       any other active output (DP-1, DP-3, ...) gets ~/.local/share/1440.jpg
+#       any other active output (DP-1, DP-3, ...) gets ~/.local/share/win95-vaporwave-3440x1440.png
 
 bgloc="$HOME/.local/share/bg.png"
-extbgloc="$HOME/.local/share/1440.jpg"
+extbgloc="$HOME/.local/share/win95-vaporwave-3440x1440.png"
 extbgloc2160="$HOME/.local/share/2160.jpg"
 
 dunstconf="${XDG_CONFIG_HOME:-$HOME/.config}/dunst/dunstrc"
