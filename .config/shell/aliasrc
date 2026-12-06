@@ -79,10 +79,10 @@ alias \
 # other useful aliases
 alias \
 	siteupdate="sudo scp -r -O . js5338@cunix.columbia.edu:public_html" \
-	webcam="mpv --untimed --no-cache --no-osc --profile=low-latency --title=webcam av://v4l2:/dev/video0" \
-	webcamf="mpv --untimed --no-cache --no-osc --profile=low-latency --title=webcam av://v4l2:/dev/video5" \
-	webcam5="mpv --untimed --no-cache --no-osc --profile=low-latency --title=webcam av://v4l2:/dev/video5" \
-	webcam4="mpv --untimed --no-cache --no-osc --profile=low-latency --title=webcam av://v4l2:/dev/video4" \
+	webcam="mpv --untimed --no-cache --no-osc --profile=low-latency --title=webcam --demuxer-lavf-o=input_format=mjpeg,video_size=1920x1080 av://v4l2:/dev/v4l/by-id/usb-Sonix_Technology_Co.__Ltd._USB_Live_camera_SN0001-video-index0" \
+	webcamf="mpv --untimed --no-cache --no-osc --profile=low-latency --title=webcam --demuxer-lavf-o=input_format=mjpeg,video_size=1920x1080 av://v4l2:/dev/v4l/by-id/usb-Sonix_Technology_Co.__Ltd._USB_Live_camera_SN0001-video-index0" \
+	webcam5="mpv --untimed --no-cache --no-osc --profile=low-latency --title=webcam --demuxer-lavf-o=input_format=mjpeg,video_size=1920x1080 av://v4l2:/dev/v4l/by-id/usb-Sonix_Technology_Co.__Ltd._USB_Live_camera_SN0001-video-index0" \
+	webcam4="mpv --untimed --no-cache --no-osc --profile=low-latency --title=webcam --contrast=32 --hwdec=vaapi-copy --hwdec-codecs=mjpeg --demuxer-lavf-o=input_format=mjpeg,video_size=1920x1080,framerate=60 av://v4l2:/dev/v4l/by-id/usb-Generic_Laptop_Camera_200901010001-video-index0" \
 	grubmake="sudo grub-mkconfig -o /boot/grub/grub.cfg" \
 	envactivate="source env/bin/activate"
 
