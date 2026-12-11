@@ -16,6 +16,7 @@ PS1="%B%{$fg[cyan]%}[%{$fg[magenta]%}%~%{$fg[cyan]%}]%{$reset_color%}$%b "
 setopt autocd		# Automatically cd into typed directory.
 stty stop undef		# Disable ctrl-s to freeze terminal.
 setopt interactive_comments
+setopt inc_append_history	# Save each command to history before it runs.
 
 # History in cache directory:
 HISTSIZE=10000000
