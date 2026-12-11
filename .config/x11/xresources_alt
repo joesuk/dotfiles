@@ -13,7 +13,7 @@ Xft.rgba: rgb
 *.alpha: 1
 
 !! Set a default font and font size as below:
-*.font: NotoSansMono-Regular:size=16
+*.font: Geist Mono:size=16
 
 ! special
 *.foreground:   #8951b5

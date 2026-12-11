@@ -4,10 +4,10 @@
 static int topbar = 1;                      /* -b  option; if 0, dmenu appears at bottom     */
 /* -fn option overrides fonts[0]; default X11 font or font set */
 static const char *fonts[] = {
-	"monospace:size=15",
+	"Geist Mono:size=15",
 	"NotoColorEmoji:pixelsize=15:antialias=true:autohint=true"
 };
-static const unsigned int bgalpha = 0xe0;
+static const unsigned int bgalpha = OPAQUE; /* was 0xe0; Windows 95 menus are solid */
 static const unsigned int fgalpha = OPAQUE;
 static const char *prompt      = NULL;      /* -p  option; prompt to the left of input field */
 //static const char *colors[SchemeLast][2] = {
@@ -25,9 +25,9 @@ static const char *prompt      = NULL;      /* -p  option; prompt to the left of
 
 static const char *colors[SchemeLast][2] = {
 	/*     fg         bg       */
-	[SchemeNorm] = { "#eeeeee", "#2460de" }, // normal: light gray on dark blue
-	[SchemeSel]  = { "#ffffff", "#40a843" }, // selected: white on green
-	[SchemeOut]  = { "#ffffff", "#33ccff" }, // output: white on bright cyan
+	[SchemeNorm] = { "#000000", "#c0c0c0" }, // normal: black on Windows 95 gray
+	[SchemeSel]  = { "#ffffff", "#000080" }, // selected: white on navy, like a menu highlight
+	[SchemeOut]  = { "#ffffff", "#008080" }, // output: white on desktop teal
 };
 
 static const unsigned int alphas[SchemeLast][2] = {

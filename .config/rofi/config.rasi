@@ -4,23 +4,24 @@
  * Copyright: Rasmus Steinke
  ******************************************************************************/
  * {
-    /* --- Windows XP Luna Palette --- */
-    darkblue:                #2460de;   /* main bar background */
-    green:                   #40a843;   /* Start-button green */
-    cyan:                    #33ccff;   /* bright XP cyan (border/accent) */
-    lightgray:               #eeeeee;   /* normal text */
+    /* --- Windows 95 Palette --- */
+    face:                    #c0c0c0;   /* button face / window background */
+    navy:                    #000080;   /* active title bar / menu highlight */
+    teal:                    #008080;   /* desktop teal (active rows) */
+    shadow:                  #808080;   /* 3D shadow */
+    black:                   #000000;   /* normal text, outer border */
     white:                   #ffffff;   /* selected text */
-    red:                     #cc3300;   /* urgent red (optional) */
+    red:                     #800000;   /* urgent */
 
     /* --- Assign roles --- */
-    foreground:                  @lightgray;
-    background:                  @darkblue;
+    foreground:                  @black;
+    background:                  @face;
 
     normal-foreground:           @foreground;
     normal-background:           @background;
 
     selected-normal-foreground:  @white;
-    selected-normal-background:  @green;
+    selected-normal-background:  @navy;
 
     urgent-foreground:           @white;
     urgent-background:           @red;
@@ -28,9 +29,9 @@
     selected-urgent-background:  @red;
 
     active-foreground:           @white;
-    active-background:           @cyan;
+    active-background:           @teal;
     selected-active-foreground:  @white;
-    selected-active-background:  @cyan;
+    selected-active-background:  @navy;
 
     alternate-normal-foreground: @foreground;
     alternate-normal-background: @background;
@@ -41,17 +42,17 @@
     alternate-active-foreground: @active-foreground;
     alternate-active-background: @active-background;
 
-    bordercolor:                 @cyan;
-    border-color:                @cyan;
+    bordercolor:                 @black;
+    border-color:                @black;
 
     spacing:                     @background;
-    separatorcolor:              @background;
+    separatorcolor:              @shadow;
     background-color:            @background;
 }
 
 window {
     background-color: @background;
-    border:           1;
+    border:           2;
     padding:          5;
     width: 80%;
 }

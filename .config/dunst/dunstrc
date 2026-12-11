@@ -6,22 +6,26 @@
     offset = 0x19
     padding = 2
     horizontal_padding = 2
-    transparency = 25
-    font = Monospace 12
+    transparency = 0
+    frame_width = 3
+    corner_radius = 0
+    font = Geist Mono 12
     format = "<b>%s</b>\n%b"
 
 [urgency_low]
-    background = "#1d2021"
-    foreground = "#928374"
+    background = "#c0c0c0"
+    foreground = "#404040"
+    frame_color = "#808080"
     timeout = 3
 
 [urgency_normal]
-    foreground = "#ebdbb2"
-    background = "#458588"
+    foreground = "#000000"
+    background = "#c0c0c0"
+    frame_color = "#000080"
     timeout = 5
 
 [urgency_critical]
-    background = "#1cc24d"
-    foreground = "#ebdbb2"
-    frame_color = "#fabd2f"
+    background = "#000080"
+    foreground = "#ffffff"
+    frame_color = "#ffffff"
     timeout = 10
