@@ -45,6 +45,9 @@ export MBSYNCRC="$XDG_CONFIG_HOME/mbsync/config"
 export ELECTRUMDIR="$XDG_DATA_HOME/electrum"
 export PYTHONSTARTUP="$XDG_CONFIG_HOME/python/pythonrc"
 export SQLITE_HISTORY="$XDG_DATA_HOME/sqlite_history"
+# icloud-notes keeps its Markdown vault here instead of the
+# QStandardPaths default, ~/Documents/icloud-notes.
+export ICLOUD_NOTES_VAULT="$HOME/dox/icloud-notes"
 
 # Other program settings:
 export DICS="/usr/share/stardict/dic/"

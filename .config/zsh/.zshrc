@@ -1,5 +1,12 @@
 # Luke's config for the Zoomer Shell
 
+# Start every st terminal in its own tmux session, which dies with the window.
+# Skipped inside tmux, in shells opened from lf, and when NOTMUX is set
+# (e.g. `NOTMUX=1 st` for a bare terminal).
+if [[ -o interactive && -z "$TMUX" && -z "$NOTMUX" && -z "$LF_LEVEL" && "$TERM" == st* && -n "$DISPLAY" ]] && command -v tmux >/dev/null; then
+	exec tmux new-session \; set-option destroy-unattached on
+fi
+
 # Enable colors and change prompt:
 autoload -U colors && colors	# Load colors
 #PS1="%B%{$fg[red]%}[%{$fg[yellow]%}%n%{$fg[green]%}@%{$fg[blue]%}%M %{$fg[magenta]%}%~%{$fg[red]%}]%{$reset_color%}$%b "
