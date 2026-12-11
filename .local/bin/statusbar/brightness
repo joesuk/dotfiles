@@ -2,11 +2,11 @@
 
 # Step the backlight up or down along a fixed ladder of levels.
 # Above 5% the ladder is in 5% steps; at and below 5% it gets finer so
-# the lowest levels are still reachable: 5 2.5 1 0.5 0.1
+# the lowest levels are still reachable: 5 2.5 1 0.5 0.1 0
 #
 # usage: brightness up|down|get
 
-ladder="0.1 0.5 1 2.5 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100"
+ladder="0 0.1 0.5 1 2.5 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100"
 
 cur=$(xbacklight -getf)
 
