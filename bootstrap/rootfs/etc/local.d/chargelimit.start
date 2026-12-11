@@ -1,0 +1,13 @@
+#!/bin/sh
+# Battery charge limit for the Framework 13, applied at every boot.
+# The EC keeps the value across reboots but loses it on an EC reset or a
+# battery disconnect, so re-apply it here. Needs fw-ectool-git (AUR).
+# Alternative with no software: BIOS > Advanced > Battery Charge Limit.
+#
+# 100 = no limit. Set this on a pack you plan to replace soon: the wear a limit
+# prevents leaves with the old battery, and the limit costs ~20% runtime today.
+# On a fresh pack set 90 (daily cycling) or 80 (mostly parked on the charger).
+LIMIT=100
+
+command -v ectool >/dev/null || exit 0
+ectool fwchargelimit "$LIMIT" >/dev/null 2>&1

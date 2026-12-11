@@ -315,6 +315,9 @@ putgitrepo "$dotfilesrepo" "/home/$name" "$repobranch"
 	echo "$rssurls" > "/home/$name/.config/newsboat/urls"
 #rm -rf "/home/$name/.git/" "/home/$name/README.md"
 
+# System-side power settings (ASPM, runtime PM, EPP by power source, wifi power save).
+[ -f "/home/$name/bootstrap/install_power.sh" ] && sh "/home/$name/bootstrap/install_power.sh"
+
 # Install vim plugins if not alread present.
 [ ! -f "/home/$name/.config/nvim/autoload/plug.vim" ] && vimplugininstall
 

@@ -16,6 +16,10 @@ Adapted from [LARBS](https://larbs.xyz)/[voidrice](https://github.com/LukeSmithx
 	- [Luke Smith mod of dwmblocks](https://github.com/lukesmithxyz/dwmblocks) (statusbar)
 	- [my mod of st](https://github.com/lukesmithxyz/st) (terminal emulator)
 	- other stuff like xdg default programs, inputrc and more, etc.
+- Apple/iPhone Notes via [icloud-for-omarchy](https://github.com/ferdousbhai/icloud-for-omarchy),
+  built from source for Artix by [`bootstrap/install_icloud_notes.sh`](bootstrap/install_icloud_notes.sh)
+  (notes as Markdown in `~/dox/icloud-notes`; nothing syncs in the background,
+  `icsync` does it on demand)
 - I try to minimize what's directly in `~` so:
 	- All configs that can be in `~/.config/` are.
 	- Some environmental variables have been set in `~/.zprofile` to move configs into `~/.config/`

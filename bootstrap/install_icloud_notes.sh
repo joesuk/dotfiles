@@ -12,8 +12,10 @@
 #     repository, so nothing new is trusted and the build is reproducible
 #     from the dotfiles.
 #   * Artix runs OpenRC, so the icloud-notes-background.timer systemd user
-#     unit in the package never runs. icloud-notes-bgsync (in .local/bin,
-#     autostarted from .config/x11/xprofile) does that job instead.
+#     unit in the package never runs -- and nothing replaces it: syncing is
+#     on demand through the icsync alias, like the gdrive ones. The app
+#     still syncs itself whenever its window is open; that is upstream's
+#     behaviour and has no setting.
 #
 # Only Notes is built: icloud-session (the Apple sign-in shared by all the
 # iCloud apps, a D-Bus activated service, so no init-system support needed)
@@ -76,9 +78,9 @@ Done. Notes is installed:
     while a QR sign-in lapses within hours.
   * Your notes land in ~/dox/icloud-notes, one Markdown file per note
     (ICLOUD_NOTES_VAULT in .zprofile; the default would be ~/Documents).
-  * Background sync runs every 15 minutes through icloud-notes-bgsync, which
-    .config/x11/xprofile starts with the graphical session. Log out and back
-    in, or just run `icloud-notes-bgsync &`, to start it the first time.
+  * Nothing syncs in the background. Sync on demand with `icsync`
+    (`icsyncn` to see what a push would send), from .config/shell/aliasrc.
+    The app does sync itself while its window is open, though.
 
 Requires, once per Apple ID (iPhone: Settings -> your name -> iCloud):
 Advanced Data Protection OFF and "Access iCloud Data on the Web" ON.
