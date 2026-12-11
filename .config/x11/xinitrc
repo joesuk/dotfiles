@@ -30,5 +30,10 @@ fi
 # bus as everything dwm launches.
 eval "$(dbus-launch --sh-syntax --exit-with-session)"
 dbus-update-activation-environment --all
+# mailsync (and other cron-style scripts) look for the session bus at
+# /run/user/UID/bus, the systemd/elogind default; point that at ours.
+bus="${DBUS_SESSION_BUS_ADDRESS#unix:path=}"
+[ -d "/run/user/$(id -u)" ] && ln -sf "${bus%%,*}" "/run/user/$(id -u)/bus"
+mailsync-loop &
 fcitx5 -d > /tmp/fcitx5.log 2>&1
 ssh-agent dwm > /tmp/dwm.log 2>&1

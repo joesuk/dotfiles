@@ -1,0 +1,15 @@
+#!/bin/sh
+# Run mailsync every MAILSYNC_INTERVAL seconds (default 10 minutes) for as long
+# as the X session lives. Started from xinitrc, after the session bus is up, so
+# mailsync's notify-send reaches dunst. mailsync itself skips a run if mbsync
+# is still busy from the previous one.
+
+interval="${MAILSYNC_INTERVAL:-600}"
+
+# one loop per session
+pidof -x -o $$ -o %PPID mailsync-loop >/dev/null && exit 0
+
+while :; do
+	mailsync >/dev/null 2>&1
+	sleep "$interval"
+done
