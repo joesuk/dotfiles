@@ -171,3 +171,21 @@ R/
 node_modules/
 yay/
 visual-studio-code-bin/
+
+# loose files and scratch dirs in home
+/code/
+/temp/
+/dotfiles_test/
+/tips.md
+/settings
+/dwm-bundle.txt
+/glp1_*
+.yarnrc
+.themes/
+
+# misc app state
+.config/dolphinrc
+.config/gtk-2.0/gtkfilechooser.ini
+.config/menus/
+.config/textext/
+.local/share/applications/claude-code-url-handler.desktop
