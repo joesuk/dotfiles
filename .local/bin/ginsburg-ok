@@ -1,0 +1,17 @@
+#!/bin/sh
+# Check whether Ginsburg (Columbia HPC) is reachable and the SSH ControlMaster
+# socket is alive. Exit 0 if `ssh ginsburg <cmd>` will work without prompting.
+# Setup (interactive, user only): ginsburg-connect
+HOST=${1:-ginsburg}
+case "$HOST" in ok|"") HOST=ginsburg;; esac
+FQDN=$(ssh -G "$HOST" </dev/null 2>/dev/null | awk '/^hostname /{print $2}')
+
+# Off-campus IPs cannot reach *.rcs.columbia.edu:22 at all; the CUIT VPN is the gate.
+timeout 8 sh -c "exec 3<>/dev/tcp/$FQDN/22" 2>/dev/null \
+  || { echo "$FQDN:22 unreachable: Columbia VPN down? run ginsburg-connect"; exit 2; }
+ssh -O check "$HOST" >/dev/null 2>&1 \
+  || { echo "no $HOST master socket: run ginsburg-connect"; exit 3; }
+timeout 15 ssh -o BatchMode=yes "$HOST" true >/dev/null 2>&1 \
+  || { echo "$HOST master socket is stale (dropped VPN?): run ginsburg-connect"; exit 5; }
+echo "$HOST ok"
+exit 0

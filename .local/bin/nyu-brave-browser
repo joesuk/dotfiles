@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+
+if [ -z "${SUDO_USER:-}" ]; then
+  echo "SUDO_USER is not set; run openconnect through sudo." >&2
+  exit 1
+fi
+
+uid="$(id -u "$SUDO_USER")"
+gid="$(id -g "$SUDO_USER")"
+home="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
+profile="$home/.cache/openconnect-brave-nyu"
+
+install -d -m 700 -o "$uid" -g "$gid" "$profile"
+
+exec sudo -u "$SUDO_USER" \
+  env \
+    HOME="$home" \
+    DISPLAY="${DISPLAY:-}" \
+    WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}" \
+    XAUTHORITY="${XAUTHORITY:-}" \
+    XDG_RUNTIME_DIR="/run/user/$uid" \
+    DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$uid/bus}" \
+    /usr/bin/brave \
+      --user-data-dir="$profile" \
+      --no-first-run \
+      --new-window \
+      "$@"

@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# torch-connect: bring up NYU VPN + the SSH ControlMaster socket for `torch`
+# so local Claude Code can run `ssh torch ...` with no further prompts.
+#
+#   torch-connect          VPN (if down) + torch master socket (if missing)
+#   torch-connect dtn      same, plus a dtn (data-transfer node) socket
+#   torch-connect down     close SSH sockets and disconnect the VPN
+#
+# Interactive bits you will be asked for, in order:
+#   1. sudo password (openconnect needs root for the tun device)
+#   2. NYU SSO in the browser window that opens
+#   3. GROUP prompt: type 1  (NYU-NET traffic only)   [skip by exporting NYU_AUTHGROUP]
+#   4. Microsoft device-login PIN for ssh (https://microsoft.com/devicelogin)
+# After that openconnect daemonizes and the ssh master persists; `torch-ok` verifies.
+#
+# The VPN endpoint is probed first: vpn.nyu.edu load-balances across ASAs and
+# one of them (vpnrasa-wwh-*) breaks the openconnect CLI with "No SSO handler".
+# Override with VPN_HOST=<asa> (pin) or VPN_HOSTS="<asa> <asa> ..." (probe order).
+set -euo pipefail
+
+NYU_USER="${NYU_USER:-js10454}"
+VPN_HOST="${VPN_HOST:-}"   # pin one ASA; empty = probe VPN_HOSTS in order
+VPN_HOSTS="${VPN_HOSTS:-vpn.nyu.edu vpnrasb-10wp-new-vl500.nyu.edu vpnrasa-wwh-new-vl500.nyu.edu}"
+PIDFILE=/run/openconnect-nyu.pid
+BROWSER_WRAPPER=/tmp/nyu-browser.sh
+
+vpn_up() { ip -brief addr 2>/dev/null | grep -q '^tun'; }
+sock_up() { ssh -O check "$1" >/dev/null 2>&1; }
+# A master left over from a dropped VPN still answers `-O check` for up to
+# ServerAliveInterval*ServerAliveCountMax seconds; prove it with a real command.
+sock_live() { sock_up "$1" && timeout 15 ssh -o BatchMode=yes "$1" true >/dev/null 2>&1; }
+sock_reset() {
+  local hn
+  hn=$(ssh -G "$1" | awk '/^hostname /{print $2}')
+  ssh -O exit "$1" >/dev/null 2>&1 || true
+  rm -f ~/.ssh/cm/*"@${hn}":*
+}
+
+# vpn.nyu.edu load-balances across two ASAs. vpnrasa-wwh-* answers the SSO form
+# without <sso-v2-browser-mode>external</sso-v2-browser-mode>, which the
+# openconnect CLI (no embedded webview) reports as "No SSO handler" and quits;
+# vpnrasb-10wp-* includes it (verified 2026-10-12). Probe without root.
+# Returns 0 = external-browser SSO offered, 1 = not offered, 2 = no answer.
+sso_external_ok() {
+  local dir pid rc=2
+  dir=$(mktemp -d)
+  # fake browser: its being spawned is the proof that external mode is on
+  # (openconnect's stdout is block-buffered when redirected, so don't grep it)
+  printf '#!/bin/sh\ntouch "%s/spawned"\n' "$dir" >"$dir/browser"
+  chmod +x "$dir/browser"
+  timeout 20 openconnect --authenticate --non-inter --protocol=anyconnect \
+    --user="$NYU_USER" --useragent=AnyConnect --external-browser="$dir/browser" \
+    "$1" >"$dir/log" 2>&1 &
+  pid=$!
+  for _ in $(seq 1 40); do
+    if [[ -e "$dir/spawned" ]]; then rc=0; break; fi
+    if grep -q 'No SSO handler' "$dir/log"; then rc=1; break; fi   # stderr, unbuffered
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.5
+  done
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  rm -rf "$dir"
+  return $rc
+}
+pick_vpn_host() {
+  local h
+  for h in $VPN_HOSTS; do
+    echo "[vpn] probing $h for external-browser SSO" >&2
+    if sso_external_ok "$h"; then echo "$h"; return 0; fi
+    echo "[vpn] $h: no external-browser SSO (would die with 'No SSO handler'), skipping" >&2
+  done
+  return 1
+}
+
+if [[ "${1:-}" == "down" ]]; then
+  for h in torch dtn; do sock_up "$h" && ssh -O exit "$h" 2>/dev/null && echo "closed $h socket"; done
+  if vpn_up; then
+    sudo pkill -f openconnect && echo "VPN disconnected" || true
+  else
+    echo "VPN already down"
+  fi
+  exit 0
+fi
+
+# ---- 1. VPN ---------------------------------------------------------------
+if vpn_up; then
+  echo "[vpn] already connected"
+else
+  if [[ -z "$VPN_HOST" ]]; then
+    VPN_HOST=$(pick_vpn_host) || { echo "[vpn] none of '$VPN_HOSTS' offers external-browser SSO; set VPN_HOST to force one"; exit 4; }
+  fi
+  echo "[vpn] connecting to $VPN_HOST as $NYU_USER"
+  sudo pkill -f openconnect 2>/dev/null || true
+  cat > "$BROWSER_WRAPPER" <<'EOF'
+#!/bin/sh
+# open the SSO URL as the non-root user who invoked sudo
+exec sudo -u "$SUDO_USER" xdg-open "$@"
+EOF
+  chmod +x "$BROWSER_WRAPPER"
+  args=(--protocol=anyconnect --user="$NYU_USER" --useragent=AnyConnect
+        --external-browser="$BROWSER_WRAPPER" --background --pid-file="$PIDFILE")
+  [[ -n "${NYU_AUTHGROUP:-}" ]] && args+=(--authgroup="$NYU_AUTHGROUP")
+  sudo openconnect "${args[@]}" "$VPN_HOST"
+  for _ in $(seq 1 30); do vpn_up && break; sleep 1; done
+  vpn_up || { echo "[vpn] tun device never appeared (kernel updated without reboot? see wiki nyu_vpn.md)"; exit 2; }
+  echo "[vpn] up"
+fi
+
+# ---- 2. SSH master socket(s) ---------------------------------------------
+hosts=(torch)
+[[ "${1:-}" == "dtn" ]] && hosts+=(dtn)
+for h in "${hosts[@]}"; do
+  if sock_live "$h"; then
+    echo "[ssh] $h master already running"
+  else
+    if sock_up "$h"; then echo "[ssh] $h: stale master from a dropped VPN, resetting"; sock_reset "$h"; fi
+    echo "[ssh] $h: complete the device login (PIN at https://microsoft.com/devicelogin)"
+    ssh "$h" true     # ControlMaster auto + ControlPersist yes leave the socket behind
+    sock_up "$h" && echo "[ssh] $h master up" || { echo "[ssh] $h socket missing after login"; exit 3; }
+  fi
+done
+
+# ---- 3. report --------------------------------------------------------------
+torch-ok "${1:-}" || exit $?
+echo "ready: Claude Code can now run 'ssh torch ...' without prompts"

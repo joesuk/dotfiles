@@ -1,0 +1,18 @@
+#!/bin/sh
+# Check whether the NYU VPN is up and the torch SSH ControlMaster socket is alive.
+# Exit 0 if `ssh torch <cmd>` will work without an MFA prompt; non-zero otherwise.
+# Setup (interactive, user only): ~/.local/bin/nyu-vpn.sh in tmux, then `ssh torch` once.
+ip -brief addr 2>/dev/null | grep -q '^tun' || { echo "VPN down: run torch-connect"; exit 2; }
+ssh -O check torch >/dev/null 2>&1 || { echo "no torch master socket: run torch-connect"; exit 3; }
+timeout 15 ssh -o BatchMode=yes torch true >/dev/null 2>&1 || { echo "torch master socket is stale (dropped VPN?): run torch-connect"; exit 5; }
+echo "torch ok"
+if [ "$1" = "git" ]; then
+  # GitHub on torch works via forwarded ssh-agent (ForwardAgent yes). Needs the key loaded locally.
+  ssh-add -l >/dev/null 2>&1 || { echo "no key in local ssh-agent: run 'ssh-add ~/.ssh/joesuk' (or any local git push) then retry"; exit 6; }
+  out=$(timeout 20 ssh torch 'ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -T git@github.com 2>&1')
+  case "$out" in *"successfully authenticated"*) echo "github via torch ok, user $(printf '%s' "$out" | sed -n 's/^Hi \([^!]*\)!.*/\1/p')";; *) echo "github via torch FAILED: $out"; exit 7;; esac
+fi
+if [ "$1" = "dtn" ]; then
+  ssh -O check dtn >/dev/null 2>&1 && timeout 15 ssh -o BatchMode=yes dtn true >/dev/null 2>&1 && echo "dtn ok" || { echo "no live dtn master socket: run torch-connect dtn"; exit 4; }
+fi
+exit 0

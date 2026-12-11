@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# ginsburg-connect: bring up the Columbia CUIT VPN + the SSH ControlMaster
+# socket for `ginsburg`, so local Claude Code can run `ssh ginsburg ...` with
+# no further prompts.
+#
+#   ginsburg-connect           VPN (if down) + ginsburg master socket
+#   ginsburg-connect ruth      same, but pin the ruth login node
+#   ginsburg-connect down      close SSH sockets and drop the Columbia VPN only
+#
+# Why the VPN is mandatory: SSH to *.rcs.columbia.edu is blocked from
+# off-campus IPs, so port 22 just times out until the tunnel is up.
+#
+# Interactive bits you will be asked for, in order:
+#   1. sudo password (openconnect needs root for the tun device)
+#   2. VPN GROUP, if Columbia offers more than one (openconnect lists them)
+#   3. UNI password, then Duo: type `push` (or a passcode / `phone1`)
+#   4. Ginsburg account password, for the ssh login itself
+# After that openconnect daemonizes and the ssh master persists; `ginsburg-ok`
+# verifies.
+#
+# This deliberately uses its own pid file and its own interface name (cu0) so it
+# never disturbs the NYU VPN (tun0, see torch-connect) if that is also up. Note
+# that if Columbia hands out a full tunnel, all traffic routes via Columbia
+# while it is connected.
+set -euo pipefail
+
+UNI="${COLUMBIA_UNI:-js5338}"
+VPN_HOST="${COLUMBIA_VPN_HOST:-vpn.columbia.edu}"
+PIDFILE=/run/openconnect-columbia.pid
+IFACE=cu0
+
+HOST="${1:-ginsburg}"
+[[ "$HOST" == "down" ]] || HOST="${HOST:-ginsburg}"
+
+vpn_up()   { ip -brief addr 2>/dev/null | grep -q "^$IFACE"; }
+sock_up()  { ssh -O check "$1" >/dev/null 2>&1; }
+sock_live() { sock_up "$1" && timeout 15 ssh -o BatchMode=yes "$1" true >/dev/null 2>&1; }
+reachable() {
+  local fqdn; fqdn=$(ssh -G "$1" </dev/null | awk '/^hostname /{print $2}')
+  timeout 8 sh -c "exec 3<>/dev/tcp/$fqdn/22" 2>/dev/null
+}
+sock_reset() {
+  local hn; hn=$(ssh -G "$1" </dev/null | awk '/^hostname /{print $2}')
+  ssh -O exit "$1" >/dev/null 2>&1 || true
+  rm -f ~/.ssh/cm/*"@${hn}":*
+}
+
+if [[ "$HOST" == "down" ]]; then
+  for h in ginsburg ruth bader; do
+    sock_up "$h" && ssh -O exit "$h" 2>/dev/null && echo "closed $h socket"
+  done
+  if vpn_up; then
+    # kill only the Columbia session, by pid file -- never a blanket pkill,
+    # which would also drop the NYU VPN.
+    [[ -r $PIDFILE ]] && sudo kill "$(sudo cat $PIDFILE)" && echo "Columbia VPN disconnected" \
+      || echo "no pid file at $PIDFILE; disconnect manually"
+  else
+    echo "Columbia VPN already down"
+  fi
+  exit 0
+fi
+
+# ---- 1. VPN ---------------------------------------------------------------
+if vpn_up; then
+  echo "[vpn] Columbia already connected ($IFACE)"
+else
+  echo "[vpn] connecting to $VPN_HOST as $UNI (Duo: answer 'push' at the second password prompt)"
+  args=(--protocol=anyconnect --user="$UNI" --useragent=AnyConnect
+        --interface="$IFACE" --background --pid-file="$PIDFILE")
+  [[ -n "${COLUMBIA_AUTHGROUP:-}" ]] && args+=(--authgroup="$COLUMBIA_AUTHGROUP")
+  sudo openconnect "${args[@]}" "$VPN_HOST"
+  for _ in $(seq 1 30); do vpn_up && break; sleep 1; done
+  vpn_up || { echo "[vpn] $IFACE never appeared; check the auth output above"; exit 2; }
+  echo "[vpn] up ($IFACE)"
+fi
+
+# ---- 2. reachability ------------------------------------------------------
+for _ in $(seq 1 10); do reachable "$HOST" && break; sleep 1; done
+reachable "$HOST" || {
+  echo "[net] VPN is up but $HOST:22 still unreachable."
+  echo "      If Columbia gave a split tunnel, 128.59.124.0/24 may not be routed"
+  echo "      through it -- check: ip route get 128.59.124.71"
+  exit 3
+}
+echo "[net] $HOST:22 reachable"
+
+# ---- 3. SSH master socket -------------------------------------------------
+if sock_live "$HOST"; then
+  echo "[ssh] $HOST master already running"
+else
+  if sock_up "$HOST"; then echo "[ssh] $HOST: stale master from a dropped VPN, resetting"; sock_reset "$HOST"; fi
+  echo "[ssh] $HOST: enter your Ginsburg password"
+  ssh "$HOST" true     # ControlMaster auto + ControlPersist yes leave the socket behind
+  sock_up "$HOST" && echo "[ssh] $HOST master up" || { echo "[ssh] $HOST socket missing after login"; exit 4; }
+fi
+
+# ---- 4. report ------------------------------------------------------------
+ginsburg-ok "$HOST" || exit $?
+echo "ready: Claude Code can now run 'ssh $HOST ...' without prompts"

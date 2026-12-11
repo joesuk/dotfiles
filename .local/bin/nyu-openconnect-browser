@@ -1,0 +1,18 @@
+#!/bin/sh
+# Open SSO URL as the non-root user who invoked sudo.
+
+if [ -z "$SUDO_USER" ]; then
+  echo "SUDO_USER is not set; run openconnect through sudo." >&2
+  exit 1
+fi
+
+uid="$(id -u "$SUDO_USER")"
+
+exec sudo -u "$SUDO_USER" \
+  env \
+    DISPLAY="${DISPLAY:-}" \
+    WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}" \
+    XAUTHORITY="${XAUTHORITY:-}" \
+    XDG_RUNTIME_DIR="/run/user/$uid" \
+    DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$uid/bus}" \
+    xdg-open "$@"

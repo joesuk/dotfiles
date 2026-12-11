@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# ginsburg-tunnel: forward a port on a Ginsburg compute node to localhost,
+# for jupyter / tensorboard / any service bound inside an srun job.
+#
+#   ginsburg-tunnel 10.197.16.220            -> localhost:8888 = node:8888
+#   ginsburg-tunnel 10.197.16.220 8888 8080  -> localhost:8080 = node:8888
+#   ginsburg-tunnel cancel 10.197.16.220 8888 8080
+#
+# The forward is injected into the existing ControlMaster session, so it costs
+# no extra password/Duo round. Run ginsburg-connect first.
+#
+# Getting the node address, inside the interactive job (see wiki work/res/ginsburg.md):
+#   srun --pty -t 0-10:00 -A stats /bin/bash
+#   unset XDG_RUNTIME_DIR; module load anaconda/3-2023.09
+#   hostname -i                       # -> the IP to pass here
+#   jupyter lab --no-browser --ip=<that IP>
+set -euo pipefail
+
+CANCEL=0
+if [[ "${1:-}" == "cancel" ]]; then CANCEL=1; shift; fi
+
+NODE="${1:?usage: ginsburg-tunnel [cancel] <node-ip> [remote-port=8888] [local-port=8888]}"
+RPORT="${2:-8888}"
+LPORT="${3:-$RPORT}"
+HOST="${GINSBURG_HOST:-ginsburg}"
+
+ginsburg-ok "$HOST" >/dev/null || { echo "no live $HOST session: run ginsburg-connect first"; exit 2; }
+
+if (( CANCEL )); then
+  ssh -O cancel -L "${LPORT}:${NODE}:${RPORT}" "$HOST" \
+    && echo "cancelled localhost:${LPORT} -> ${NODE}:${RPORT}"
+  exit 0
+fi
+
+ssh -O forward -L "${LPORT}:${NODE}:${RPORT}" "$HOST"
+echo "localhost:${LPORT} -> ${NODE}:${RPORT} (via $HOST)"
+echo "open http://localhost:${LPORT}/   (jupyter will have printed a ?token=... URL on the node)"
+echo "tear down with: ginsburg-tunnel cancel ${NODE} ${RPORT} ${LPORT}"
