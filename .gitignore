@@ -140,7 +140,10 @@ R/
 
 # browser profiles and app state
 .config/chromium/
-.config/firefox/
+.config/firefox/*
+!.config/firefox/user.js
+!.config/firefox/ubo-*
+.config/firefox/ubo-backup*
 .config/google-chrome/
 .config/microsoft-edge/
 .config/opera/

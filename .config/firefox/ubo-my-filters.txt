@@ -1,0 +1,57 @@
+! ===== Site blocks (focus) =====
+https://mathematicsgre.com/
+https://forum.thegradcafe.com
+https://artofproblemsolving.com/
+https://www.quora.com/
+https://www.linkedin.com/
+https://www.instagram.com/
+https://www.facebook.com/
+https://www.tiktok.com/
+https://www.twitch.tv/
+https://twitter.com/
+||x.com^$document
+https://www.hltv.org/
+reddit.com/r/GlobalOffensive^$document
+reddit.com/r/AsianMasculinity^$document
+reddit.com/r/aznidentity^$document
+reddit.com/r/all^$document
+reddit.com/r/nyc^$document
+reddit.com/r/asknyc^$document
+https://www.reddit.com/r/columbia^$document
+
+! ===== Cosmetic =====
+! 2020-10-16 https://stackoverflow.com
+stackoverflow.com###sidebar
+
+! 2020-10-16 https://mathoverflow.net
+mathoverflow.net##.show-votes
+
+! 2020-11-17 https://math.stackexchange.com
+math.stackexchange.com##.tex2jax_ignore.module
+
+! Jan 31, 2026 https://www.meetup.com
+www.meetup.com##.md\:flex-row.gap-ds2-48.items-center.flex-col.h-full.flex
+
+! Old disabled YouTube filters (kept for reference)
+! www.youtube.com##.ytd-two-column-browse-results-renderer.style-scope > .ytd-rich-grid-renderer.style-scope
+! www.youtube.com##ytd-item-section-renderer.ytd-watch-next-secondary-results-renderer.style-scope
+! www.youtube.com##ytd-browse.ytd-page-manager.style-scope:nth-of-type(2)
+! www.youtube.com##.ytp-paid-content-overlay-link
+! www.youtube.com###secondary > .ytd-watch-flexy.style-scope
+
+! ===== YouTube battery =====
+! Network filters (||) stop the download entirely; cosmetic ones (##) only hide.
+! Animated thumbnail previews (fetched on hover, decoded continuously)
+||i.ytimg.com/an_webp/$image
+! Telemetry / logging pings
+||youtube.com/youtubei/v1/log_event$xhr
+||youtube.com/ptracking$xhr
+! Shorts shelves and the Shorts sidebar entry
+www.youtube.com##ytd-reel-shelf-renderer
+www.youtube.com##ytd-rich-shelf-renderer[is-shorts]
+www.youtube.com##ytd-guide-entry-renderer:has(a[title="Shorts"])
+! End-screen cards/overlays and the autoplay countdown
+www.youtube.com##.ytp-ce-element
+www.youtube.com##.ytp-endscreen-content
+! Live chat iframe on streams (heavy; delete this line when you want chat)
+www.youtube.com##ytd-live-chat-frame
