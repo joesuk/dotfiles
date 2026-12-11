@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Fill the gap after the last logged session, for when you came back from a
+# break and forgot to restart the timer.
+#
+# Takes the last entry in ~/dox/pomo/work.log, and appends a new block that
+# starts <min> minutes after that entry's end and runs until now.
+#
+# Usage:
+#   pomo-fill [min]     break length in minutes (default 3), e.g. pomo-fill 10
+#   pomo-fill -n [min]  dry run: show the block without writing it
+#   pomo-fill -f [min]  write even if a timer looks like it is running
+#
+# Blocks crossing 9am are split in two, same as pomo does.
+#
+# Works with both GNU date (Linux, pairs with `pomo`) and BSD date (macOS,
+# pairs with `pomo-macos`); log location and day cutoff follow whichever
+# of those two scripts belongs to the platform.
+
+if date -j +%s >/dev/null 2>&1; then
+    BSD=1
+    POMO_DIR="${POMO_DIR:-/Users/joesuk/Desktop/pomo}"
+    DAY_CUTOFF=9
+else
+    BSD=0
+    POMO_DIR="${POMO_DIR:-$HOME/dox/pomo}"
+    DAY_CUTOFF=8
+fi
+WORK_LOG="$POMO_DIR/work.log"
+STATE_FILE="$POMO_DIR/state"
+
+ts_fmt() {
+    # ts_fmt <epoch> <strftime-format>
+    if [ "$BSD" -eq 1 ]; then date -r "$1" "+$2"; else date -d "@$1" "+$2"; fi
+}
+
+cutoff_on() {
+    # cutoff_on <YYYY-MM-DD> <days-to-add> -> epoch of the day cutoff
+    if [ "$BSD" -eq 1 ]; then
+        date -j -v+"$2"d -f "%Y-%m-%d %H:%M:%S" "$1 0$DAY_CUTOFF:00:00" +%s
+    else
+        date -d "$1 + $2 day 0$DAY_CUTOFF:00" +%s
+    fi
+}
+
+dry=0
+force=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -n|--dry-run) dry=1 ;;
+        -f|--force)   force=1 ;;
+        -h|--help)    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -*)           echo "pomo-fill: unknown option '$1'" >&2; exit 2 ;;
+        *)            break ;;
+    esac
+    shift
+done
+
+gap_min=${1:-3}
+if ! [[ "$gap_min" =~ ^[0-9]+$ ]]; then
+    echo "pomo-fill: break length must be a whole number of minutes, got '$gap_min'" >&2
+    exit 2
+fi
+
+[ -s "$WORK_LOG" ] || { echo "pomo-fill: $WORK_LOG is missing or empty" >&2; exit 1; }
+
+last=$(grep -E '^[0-9]+\|[0-9]+\|[0-9]+$' "$WORK_LOG" | tail -n 1)
+[ -n "$last" ] || { echo "pomo-fill: no valid entry in $WORK_LOG" >&2; exit 1; }
+IFS='|' read -r _ last_end _ <<< "$last"
+
+now=$(date +%s)
+start=$((last_end + gap_min * 60))
+
+if [ "$start" -ge "$now" ]; then
+    echo "pomo-fill: last session ended $(( (now - last_end) / 60 ))m ago at $(ts_fmt "$last_end" '%H:%M:%S'); a ${gap_min}m break leaves nothing to fill" >&2
+    exit 1
+fi
+
+# A running timer will log its own segment when paused/quit; filling up to
+# now as well would count the overlap twice.
+if [ "$force" -eq 0 ] && [ -f "$STATE_FILE" ]; then
+    IFS='|' read -r _ beat < "$STATE_FILE"
+    if [[ "$beat" =~ ^[0-9]+$ ]] && [ $((now - beat)) -lt 60 ]; then
+        echo "pomo-fill: a timer is running right now, so this block would overlap it." >&2
+        echo "Pause it first, or pass -f to write anyway." >&2
+        exit 1
+    fi
+fi
+
+next_9am_after() {
+    local ts=$1
+    local day=$(ts_fmt "$ts" "%Y-%m-%d")
+    local nine=$(cutoff_on "$day" 0)
+    if [ "$ts" -lt "$nine" ]; then
+        echo "$nine"
+    else
+        cutoff_on "$day" 1
+    fi
+}
+
+emit() {
+    if [ "$dry" -eq 1 ]; then echo "  $1"; else echo "$1" >> "$WORK_LOG"; fi
+}
+
+dur=$((now - start))
+printf 'Last entry: %s  (ended %s)\n' "$last" "$(ts_fmt "$last_end" '%a %m-%d %H:%M:%S')"
+printf '%s %s -> %s  (%dh %02dm)\n' \
+    "$([ "$dry" -eq 1 ] && echo 'Would add:' || echo 'Added:')" \
+    "$(ts_fmt "$start" '%H:%M:%S')" "$(ts_fmt "$now" '%H:%M:%S')" \
+    $((dur / 3600)) $(((dur % 3600) / 60))
+
+# make sure the log ends with a newline before appending
+[ "$dry" -eq 0 ] && [ -n "$(tail -c1 "$WORK_LOG")" ] && echo >> "$WORK_LOG"
+
+boundary=$(next_9am_after "$start")
+while [ "$boundary" -lt "$now" ]; do
+    emit "$start|$boundary|$((boundary - start))"
+    start=$boundary
+    boundary=$(next_9am_after "$start")
+done
+emit "$start|$now|$((now - start))"

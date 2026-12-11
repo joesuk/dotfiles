@@ -1,0 +1,1337 @@
+#!/usr/bin/env bash
+# Expand user-defined LaTeX macros into ordinary LaTeX.
+#
+# This is a Bash entry point with a self-contained Python 3 parser. It uses
+# only the Python standard library; no pip packages are required.
+set -euo pipefail
+
+if ! command -v python3 >/dev/null 2>&1; then
+  printf 'error: python3 is required but was not found in PATH\n' >&2
+  exit 127
+fi
+
+exec python3 - "$@" <<'PY'
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Callable, Iterable, Optional
+
+
+VERSION = "1.0.0"
+
+VERBATIM_ENVS = {
+    "verbatim", "verbatim*", "lstlisting", "minted", "Verbatim",
+    "BVerbatim", "LVerbatim", "SaveVerbatim", "comment",
+}
+
+SIDE_EFFECT_MARKER = "%__TEXEXPAND_SIDE_EFFECTS__%\n"
+
+SYSTEM_TEX_MARKERS = (
+    "/usr/share/tex", "/usr/local/share/tex", "/opt/texlive/",
+    "/Library/TeX/", "/texmf-dist/", "/texmf-var/",
+)
+
+
+@dataclasses.dataclass
+class Macro:
+    name: str
+    nargs: int = 0
+    body: str = ""
+    optional_default: Optional[str] = None
+    kind: str = "normal"  # normal, operator, paired, pairedx, pairedxpp, dispatch
+    operator_star: bool = False
+    left: str = ""
+    right: str = ""
+    prefix: str = ""
+    suffix: str = ""
+    source: str = ""
+    # For wrappers such as \pder whose second braced argument is conditional.
+    helper_name: Optional[str] = None
+    # For wrappers such as \supnorm implemented via \@ifstar.
+    star_helper_name: Optional[str] = None
+    nostar_helper_name: Optional[str] = None
+
+
+@dataclasses.dataclass
+class Environment:
+    name: str
+    nargs: int
+    begin_body: str
+    end_body: str
+    optional_default: Optional[str] = None
+    source: str = ""
+
+
+class LatexError(RuntimeError):
+    pass
+
+
+def is_escaped(text: str, pos: int) -> bool:
+    """Return whether text[pos] is preceded by an odd run of backslashes."""
+    n = 0
+    pos -= 1
+    while pos >= 0 and text[pos] == "\\":
+        n += 1
+        pos -= 1
+    return n % 2 == 1
+
+
+def strip_comments_for_parsing(text: str) -> str:
+    """Remove TeX comments, including their end-of-line, for definition parsing."""
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        if text[i] == "%" and not is_escaped(text, i):
+            i += 1
+            while i < len(text) and text[i] not in "\r\n":
+                i += 1
+            if i < len(text) and text[i] == "\r":
+                i += 1
+                if i < len(text) and text[i] == "\n":
+                    i += 1
+            elif i < len(text) and text[i] == "\n":
+                i += 1
+            # A TeX comment suppresses the line ending, so insert nothing.
+            continue
+        out.append(text[i])
+        i += 1
+    return "".join(out)
+
+
+def skip_space(text: str, pos: int) -> int:
+    while pos < len(text) and text[pos].isspace():
+        pos += 1
+    return pos
+
+
+def read_control_sequence(text: str, pos: int) -> tuple[str, int]:
+    if pos >= len(text) or text[pos] != "\\":
+        raise LatexError(f"expected control sequence at offset {pos}")
+    pos += 1
+    if pos >= len(text):
+        return "", pos
+    if text[pos].isalpha() or text[pos] == "@":
+        start = pos
+        while pos < len(text) and (text[pos].isalpha() or text[pos] == "@"):
+            pos += 1
+        return text[start:pos], pos
+    return text[pos], pos + 1
+
+
+def read_balanced(
+    text: str,
+    pos: int,
+    opening: str = "{",
+    closing: str = "}",
+    *,
+    include_delimiters: bool = False,
+) -> tuple[str, int]:
+    if pos >= len(text) or text[pos] != opening:
+        raise LatexError(f"expected {opening!r} at offset {pos}")
+    start = pos
+    pos += 1
+    content_start = pos
+    depth = 1
+    while pos < len(text):
+        ch = text[pos]
+        if ch == "%" and not is_escaped(text, pos):
+            # Balanced groups in the document may contain comments. Ignore braces
+            # within the comment but retain the text in the returned argument.
+            pos += 1
+            while pos < len(text) and text[pos] not in "\r\n":
+                pos += 1
+            continue
+        if ch == opening and not is_escaped(text, pos):
+            depth += 1
+        elif ch == closing and not is_escaped(text, pos):
+            depth -= 1
+            if depth == 0:
+                end = pos + 1
+                if include_delimiters:
+                    return text[start:end], end
+                return text[content_start:pos], end
+        pos += 1
+    raise LatexError(f"unclosed {opening!r} group beginning at offset {start}")
+
+
+def read_optional(text: str, pos: int) -> tuple[Optional[str], int]:
+    pos = skip_space(text, pos)
+    if pos < len(text) and text[pos] == "[":
+        value, end = read_balanced(text, pos, "[", "]")
+        return value, end
+    return None, pos
+
+
+def read_macro_target(text: str, pos: int) -> tuple[str, int]:
+    pos = skip_space(text, pos)
+    if pos < len(text) and text[pos] == "{":
+        target, pos = read_balanced(text, pos)
+        target = target.strip()
+        if not target.startswith("\\"):
+            raise LatexError(f"macro target is not a control sequence: {target!r}")
+        name, end = read_control_sequence(target, 0)
+        if target[end:].strip():
+            raise LatexError(f"unexpected text in macro target: {target!r}")
+        return name, pos
+    return read_control_sequence(text, pos)
+
+
+def read_required_group(text: str, pos: int) -> tuple[str, int]:
+    pos = skip_space(text, pos)
+    return read_balanced(text, pos)
+
+
+def parse_int(value: Optional[str], default: int = 0) -> int:
+    if value is None:
+        return default
+    try:
+        return int(value.strip())
+    except ValueError as exc:
+        raise LatexError(f"expected integer argument count, got {value!r}") from exc
+
+
+def safe_side_effects(text: str) -> list[str]:
+    """Extract simple non-definition settings that disappear with a package line."""
+    cleaned = strip_comments_for_parsing(text)
+    allowed = {"setlength", "addtolength", "setcounter", "addtocounter"}
+    effects: list[str] = []
+    i = 0
+    brace_depth = 0
+    while i < len(cleaned):
+        if cleaned[i] == "{" and not is_escaped(cleaned, i):
+            brace_depth += 1
+            i += 1
+            continue
+        if cleaned[i] == "}" and not is_escaped(cleaned, i):
+            brace_depth = max(0, brace_depth - 1)
+            i += 1
+            continue
+        if cleaned[i] != "\\" or brace_depth != 0:
+            i += 1
+            continue
+        start = i
+        try:
+            name, pos = read_control_sequence(cleaned, i)
+        except LatexError:
+            i += 1
+            continue
+        if name not in allowed:
+            i = pos
+            continue
+        try:
+            _, pos = read_required_group(cleaned, pos)
+            _, pos = read_required_group(cleaned, pos)
+        except LatexError:
+            i = pos
+            continue
+        statement = cleaned[start:pos].strip()
+        if statement and statement not in effects:
+            effects.append(statement)
+        i = pos
+    return effects
+
+
+def parse_definitions(text: str, source: str) -> tuple[dict[str, Macro], dict[str, Environment]]:
+    """Parse the common declarative macro forms used in personal .sty files."""
+    text = strip_comments_for_parsing(text)
+    macros: dict[str, Macro] = {}
+    envs: dict[str, Environment] = {}
+    i = 0
+
+    command_definers = {
+        "newcommand", "renewcommand", "providecommand", "DeclareRobustCommand"
+    }
+    environment_definers = {"newenvironment", "renewenvironment", "provideenvironment"}
+
+    while i < len(text):
+        if text[i] != "\\":
+            i += 1
+            continue
+        start = i
+        try:
+            command, pos = read_control_sequence(text, i)
+        except LatexError:
+            i += 1
+            continue
+
+        try:
+            if command in command_definers:
+                pos = skip_space(text, pos)
+                if pos < len(text) and text[pos] == "*":
+                    pos += 1
+                name, pos = read_macro_target(text, pos)
+                count_text, pos2 = read_optional(text, pos)
+                nargs = parse_int(count_text, 0)
+                pos = pos2
+                default = None
+                if nargs > 0:
+                    default, pos2 = read_optional(text, pos)
+                    if default is not None:
+                        pos = pos2
+                body, pos = read_required_group(text, pos)
+                macros[name] = Macro(
+                    name=name,
+                    nargs=nargs,
+                    body=body,
+                    optional_default=default,
+                    kind="normal",
+                    source=source,
+                )
+                i = pos
+                continue
+
+            if command == "def":
+                name, pos = read_macro_target(text, pos)
+                nargs = 0
+                pos = skip_space(text, pos)
+                while pos < len(text) and text[pos] == "#":
+                    if pos + 1 >= len(text) or not text[pos + 1].isdigit():
+                        break
+                    nargs = max(nargs, int(text[pos + 1]))
+                    pos += 2
+                body, pos = read_required_group(text, pos)
+                macros[name] = Macro(name=name, nargs=nargs, body=body, source=source)
+                i = pos
+                continue
+
+            if command == "DeclareMathOperator":
+                pos = skip_space(text, pos)
+                starred = pos < len(text) and text[pos] == "*"
+                if starred:
+                    pos += 1
+                name, pos = read_macro_target(text, pos)
+                body, pos = read_required_group(text, pos)
+                macros[name] = Macro(
+                    name=name,
+                    body=body,
+                    kind="operator",
+                    operator_star=starred,
+                    source=source,
+                )
+                i = pos
+                continue
+
+            if command == "DeclarePairedDelimiter":
+                name, pos = read_macro_target(text, pos)
+                left, pos = read_required_group(text, pos)
+                right, pos = read_required_group(text, pos)
+                macros[name] = Macro(
+                    name=name, nargs=1, kind="paired", left=left, right=right,
+                    source=source,
+                )
+                i = pos
+                continue
+
+            if command == "DeclarePairedDelimiterX":
+                name, pos = read_macro_target(text, pos)
+                count_text, pos = read_optional(text, pos)
+                nargs = parse_int(count_text, 1)
+                left, pos = read_required_group(text, pos)
+                right, pos = read_required_group(text, pos)
+                body, pos = read_required_group(text, pos)
+                macros[name] = Macro(
+                    name=name, nargs=nargs, body=body, kind="pairedx",
+                    left=left, right=right, source=source,
+                )
+                i = pos
+                continue
+
+            if command == "DeclarePairedDelimiterXPP":
+                name, pos = read_macro_target(text, pos)
+                count_text, pos = read_optional(text, pos)
+                nargs = parse_int(count_text, 1)
+                prefix, pos = read_required_group(text, pos)
+                left, pos = read_required_group(text, pos)
+                right, pos = read_required_group(text, pos)
+                suffix, pos = read_required_group(text, pos)
+                body, pos = read_required_group(text, pos)
+                macros[name] = Macro(
+                    name=name, nargs=nargs, body=body, kind="pairedxpp",
+                    prefix=prefix, left=left, right=right, suffix=suffix,
+                    source=source,
+                )
+                i = pos
+                continue
+
+            if command in environment_definers:
+                pos = skip_space(text, pos)
+                if pos < len(text) and text[pos] == "*":
+                    pos += 1
+                env_name, pos = read_required_group(text, pos)
+                count_text, pos2 = read_optional(text, pos)
+                nargs = parse_int(count_text, 0)
+                pos = pos2
+                default = None
+                if nargs > 0:
+                    default, pos2 = read_optional(text, pos)
+                    if default is not None:
+                        pos = pos2
+                begin_body, pos = read_required_group(text, pos)
+                end_body, pos = read_required_group(text, pos)
+                envs[env_name.strip()] = Environment(
+                    name=env_name.strip(), nargs=nargs,
+                    begin_body=begin_body, end_body=end_body,
+                    optional_default=default, source=source,
+                )
+                i = pos
+                continue
+        except LatexError as exc:
+            print(f"warning: could not parse definition near {source}:{start}: {exc}", file=sys.stderr)
+            i = max(pos, start + 1)
+            continue
+
+        i = pos
+
+    # Recognize the common \@ifnextchar wrapper used by pder/dpder-like macros.
+    dispatch_re = re.compile(
+        r"^\s*\\@ifnextchar\s*\\bgroup\s*"
+        r"\{\\(?P<helper>@[A-Za-z@]+)\{#1\}\}\s*"
+        r"\{\\(?P=helper)\{\}\{#1\}\}\s*$",
+        re.S,
+    )
+    star_dispatch_re = re.compile(
+        r"^\s*\\@ifstar\s*\\(?P<star>@[A-Za-z@]+)\s*"
+        r"\\(?P<nostar>@[A-Za-z@]+)\s*$",
+        re.S,
+    )
+    for macro in list(macros.values()):
+        match = dispatch_re.match(macro.body)
+        if match and match.group("helper") in macros:
+            helper = macros[match.group("helper")]
+            if helper.nargs == 2:
+                macro.kind = "dispatch"
+                macro.helper_name = helper.name
+                continue
+        match = star_dispatch_re.match(macro.body)
+        if match and match.group("star") in macros and match.group("nostar") in macros:
+            macro.kind = "star_dispatch"
+            macro.star_helper_name = match.group("star")
+            macro.nostar_helper_name = match.group("nostar")
+
+    return macros, envs
+
+
+def parse_provides_package(text: str, path: Path) -> set[str]:
+    aliases = {path.stem, path.as_posix().removesuffix(".sty")}
+    cleaned = strip_comments_for_parsing(text)
+    match = re.search(r"\\ProvidesPackage\s*\{([^}]+)\}", cleaned)
+    if match:
+        aliases.add(match.group(1).strip())
+    # Match a path-qualified package by basename as well, e.g. joe/q_macros.
+    aliases |= {a.rsplit("/", 1)[-1] for a in list(aliases)}
+    return {a for a in aliases if a}
+
+
+def read_config(path: Path) -> list[tuple[str, str]]:
+    """Read NAME = BODY entries. The first unescaped '=' separates fields."""
+    definitions: list[tuple[str, str]] = []
+    for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            raise LatexError(f"{path}:{lineno}: expected NAME = LATEX_BODY")
+        name, body = line.split("=", 1)
+        name = name.strip().lstrip("\\")
+        body = body.strip()
+        if not re.fullmatch(r"[A-Za-z@]+", name):
+            raise LatexError(f"{path}:{lineno}: invalid macro name {name!r}")
+        definitions.append((name, body))
+    return definitions
+
+
+def resolve_tex_file(name: str, base_dir: Path, extension: str) -> Optional[Path]:
+    candidate_name = name if name.endswith(extension) else name + extension
+    candidates = [
+        base_dir / candidate_name,
+        Path(candidate_name),
+        base_dir / Path(candidate_name).name,
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate.resolve()
+    kpsewhich = shutil.which("kpsewhich")
+    if kpsewhich:
+        result = subprocess.run(
+            [kpsewhich, candidate_name], check=False, capture_output=True, text=True
+        )
+        resolved = result.stdout.strip()
+        if resolved and Path(resolved).is_file():
+            return Path(resolved).resolve()
+    return None
+
+
+def is_system_tex_file(path: Path) -> bool:
+    value = path.as_posix()
+    return any(marker in value for marker in SYSTEM_TEX_MARKERS)
+
+
+def package_names_in_source(text: str) -> list[str]:
+    cleaned = strip_comments_for_parsing(text)
+    names: list[str] = []
+    pattern = re.compile(
+        r"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}",
+        re.S,
+    )
+    for match in pattern.finditer(cleaned):
+        names.extend(p.strip() for p in match.group(1).split(",") if p.strip())
+    return names
+
+
+def auto_style_paths(source_text: str, input_dir: Path) -> list[Path]:
+    paths: list[Path] = []
+    seen: set[Path] = set()
+    for package in package_names_in_source(source_text):
+        resolved = resolve_tex_file(package, input_dir, ".sty")
+        if resolved is None or resolved in seen:
+            continue
+        # Automatic mode is deliberately conservative: do not absorb TeX Live
+        # packages. Explicit --style can still point anywhere.
+        looks_private = "/" in package or not is_system_tex_file(resolved)
+        if looks_private:
+            seen.add(resolved)
+            paths.append(resolved)
+    return paths
+
+
+def normalize_delimiters(left: str, right: str) -> tuple[str, str]:
+    left = left.strip()
+    right = right.strip()
+    left_map = {"|": r"\lvert", r"\|": r"\lVert", r"\Vert": r"\lVert"}
+    right_map = {"|": r"\rvert", r"\|": r"\rVert", r"\Vert": r"\rVert"}
+    return left_map.get(left, left), right_map.get(right, right)
+
+
+def _ends_in_control_word(text: str) -> bool:
+    return re.search(r"\\[A-Za-z@]+$", text) is not None
+
+
+def _starts_with_letter_token(text: str) -> bool:
+    stripped = text.lstrip()
+    return bool(stripped) and stripped[0].isalpha()
+
+
+def substitute_args(body: str, args: list[str]) -> str:
+    r"""Substitute TeX parameter tokens without accidentally joining commands.
+
+    TeX tokenizes ``\partial#1`` as a control-sequence token followed by a
+    parameter token. Plain string replacement would turn an argument ``x`` into
+    the different command ``\partialx``. We add a group only where textual
+    detokenization otherwise changes token boundaries.
+    """
+    sentinel = "\u0000HASH\u0000"
+    work = body.replace("##", sentinel)
+    pattern = re.compile(r"#([1-9])")
+    out: list[str] = []
+    last = 0
+    for match in pattern.finditer(work):
+        out.append(work[last:match.start()])
+        index = int(match.group(1)) - 1
+        replacement = args[index] if 0 <= index < len(args) else match.group(0)
+        prefix = "".join(out)
+        suffix = work[match.end():]
+        needs_group = False
+        if replacement and _ends_in_control_word(prefix) and _starts_with_letter_token(replacement):
+            needs_group = True
+        if replacement and _ends_in_control_word(replacement.rstrip()) and suffix[:1].isalpha():
+            needs_group = True
+        out.append("{" + replacement + "}" if needs_group else replacement)
+        last = match.end()
+    out.append(work[last:])
+    return "".join(out).replace(sentinel, "#")
+
+
+def command_token(text: str, pos: int) -> tuple[str, int]:
+    """Read one unbraced TeX argument token."""
+    if text[pos] == "\\":
+        _, end = read_control_sequence(text, pos)
+        return text[pos:end], end
+    return text[pos], pos + 1
+
+
+def read_argument(text: str, pos: int) -> tuple[str, int, str]:
+    """Read a mandatory macro argument; return content, end, skipped whitespace."""
+    start = pos
+    pos = skip_space(text, pos)
+    skipped = text[start:pos]
+    if pos >= len(text):
+        raise LatexError("missing mandatory macro argument at end of file")
+    if text[pos] == "{":
+        value, end = read_balanced(text, pos)
+        return value, end, skipped
+    value, end = command_token(text, pos)
+    return value, end, skipped
+
+
+def unwrap_text(body: str) -> Optional[str]:
+    stripped = body.strip()
+    if not stripped.startswith(r"\text"):
+        return None
+    try:
+        name, pos = read_control_sequence(stripped, 0)
+        if name != "text":
+            return None
+        value, end = read_required_group(stripped, pos)
+        if stripped[end:].strip():
+            return None
+        return value
+    except LatexError:
+        return None
+
+
+def operator_latex(expanded_body: str, starred: bool) -> str:
+    body = expanded_body.strip()
+    if re.fullmatch(r"\\operatorname\*?\s*\{.*\}", body, re.S):
+        return body
+
+    # Personal macro files often misuse DeclareMathOperator as a convenient
+    # declaration mechanism for sets/symbols. Preserve the symbol rather than
+    # wrapping \mathbb{R} or \triangleleft in operator spacing.
+    symbol_prefixes = (
+        r"\mathbb", r"\mathcal", r"\mathscr", r"\mathfrak",
+        r"\mathbf", r"\bm", r"\pmb", r"\triangle", r"\rule",
+    )
+    if body.startswith(symbol_prefixes):
+        return body
+
+    text_body = unwrap_text(body)
+    if text_body is not None:
+        # Drop an unnecessary nested \text only for simple operator names.
+        # Keep it for punctuation/spaces such as ``burn-in``.
+        body = text_body if re.fullmatch(r"[A-Za-z0-9]+", text_body) else rf"\text{{{text_body}}}"
+    command = r"\operatorname*" if starred else r"\operatorname"
+    return f"{command}{{{body}}}"
+
+
+def probable_custom_commands(text: str, known: set[str]) -> set[str]:
+    """Conservative report of unresolved commands that look project-specific."""
+    standard = {
+        # document/preamble
+        "documentclass", "usepackage", "RequirePackage", "input", "include",
+        "begin", "end", "title", "author", "date", "maketitle", "appendix",
+        "section", "subsection", "subsubsection", "paragraph", "label", "ref",
+        "pageref", "cref", "Cref", "cite", "citet", "citep", "url", "href",
+        "pagestyle", "fancyhf", "rhead", "lhead", "rfoot", "setlength",
+        "addtolength", "setcounter", "addtocounter", "newcommand", "renewcommand",
+        "providecommand", "DeclareMathOperator", "DeclareRobustCommand",
+        "newenvironment", "renewenvironment", "newtheorem", "theoremstyle",
+        "item", "em", "bf", "it", "tt", "noindent", "medskip", "smallskip",
+        "bigskip", "hfill", "vspace", "hspace", "centering", "caption",
+        # common math
+        "text", "texttt", "textbf", "textit", "textsf", "textup", "textnormal",
+        "mathrm", "mathbf", "mathit", "mathsf", "mathtt", "mathcal", "mathbb",
+        "mathscr", "mathfrak", "operatorname", "operatorname*", "frac", "sqrt",
+        "sum", "prod", "int", "lim", "min", "max", "inf", "sup", "log", "exp",
+        "sin", "cos", "tan", "left", "right", "big", "Big", "bigg", "Bigg",
+        "bigl", "bigr", "Bigl", "Bigr", "biggl", "biggr", "Biggl", "Biggr",
+        "lvert", "rvert", "lVert", "rVert", "langle", "rangle", "lfloor",
+        "rfloor", "lceil", "rceil", "vert", "Vert", "cdot", "times", "otimes",
+        "odot", "oplus", "pm", "mp", "le", "leq", "ge", "geq", "ll", "gg",
+        "neq", "approx", "sim", "simeq", "lesssim", "gtrsim", "propto", "in",
+        "notin", "subset", "subseteq", "supset", "supseteq", "cup", "cap",
+        "setminus", "emptyset", "forall", "exists", "partial", "nabla", "infty",
+        "top", "bot", "perp", "mid", "parallel", "colon", "ldots", "cdots",
+        "vdots", "ddots", "dots", "hat", "widehat", "bar", "overline",
+        "underline", "tilde", "widetilde", "vec", "pmb", "bm", "boldsymbol",
+        "xrightarrow", "overset", "underset", "underbrace", "overbrace", "tag",
+        "leftarrow", "rightarrow", "Leftarrow", "Rightarrow", "leftrightarrow",
+        "ensuremath", "triangleleft", "triangleright", "parindent", "thepage",
+        "qquad", "quad", "enspace", "thinspace", "!", ",", ";", ":", " ",
+        "alpha", "beta", "gamma", "delta", "epsilon", "varepsilon", "zeta",
+        "eta", "theta", "vartheta", "iota", "kappa", "lambda", "mu", "nu",
+        "xi", "pi", "varpi", "rho", "varrho", "sigma", "varsigma", "tau",
+        "upsilon", "phi", "varphi", "chi", "psi", "omega", "Gamma", "Delta",
+        "Theta", "Lambda", "Xi", "Pi", "Sigma", "Upsilon", "Phi", "Psi", "Omega",
+        # formatting/tooling
+        "color", "textcolor", "includegraphics", "graphicspath", "footnote",
+        "marginpar", "todo", "verb", "verb*", "small", "footnotesize", "large",
+        "Large", "LARGE", "huge", "Huge", "normalfont", "normalem", "xspace",
+    }
+    found: set[str] = set()
+    i = 0
+    verbatim_end: Optional[str] = None
+    while i < len(text):
+        if verbatim_end:
+            end = text.find(verbatim_end, i)
+            if end < 0:
+                break
+            i = end + len(verbatim_end)
+            verbatim_end = None
+            continue
+        if text[i] == "%" and not is_escaped(text, i):
+            nl = text.find("\n", i)
+            i = len(text) if nl < 0 else nl + 1
+            continue
+        if text[i] != "\\":
+            i += 1
+            continue
+        try:
+            name, end = read_control_sequence(text, i)
+        except LatexError:
+            i += 1
+            continue
+        if name == "begin":
+            try:
+                env_name, env_end = read_required_group(text, end)
+                if env_name in VERBATIM_ENVS:
+                    verbatim_end = rf"\end{{{env_name}}}"
+                i = env_end
+                continue
+            except LatexError:
+                pass
+        if name in {"verb"}:
+            pos = end
+            if pos < len(text) and text[pos] == "*":
+                pos += 1
+            if pos < len(text):
+                delimiter = text[pos]
+                close = text.find(delimiter, pos + 1)
+                i = len(text) if close < 0 else close + 1
+                continue
+        if name not in standard and name not in known and "@" not in name:
+            # One-letter commands are often accents or spacing; avoid noise.
+            if len(name) > 1:
+                found.add(name)
+        i = end
+    return found
+
+
+class Expander:
+    def __init__(
+        self,
+        macros: dict[str, Macro],
+        envs: dict[str, Environment],
+        *,
+        max_depth: int = 100,
+        remark_envs: Optional[set[str]] = None,
+    ) -> None:
+        self.macros = macros
+        self.envs = envs
+        self.max_depth = max_depth
+        self.remark_envs = remark_envs or set()
+        self.expansion_counts: dict[str, int] = {name: 0 for name in macros}
+        self.env_counts: dict[str, int] = {name: 0 for name in envs}
+        self.warnings: list[str] = []
+
+    def expand(self, text: str, *, depth: int = 0, stack: tuple[str, ...] = ()) -> str:
+        if depth > self.max_depth:
+            raise LatexError(f"macro expansion exceeded depth {self.max_depth}: {' -> '.join(stack)}")
+        out: list[str] = []
+        i = 0
+        while i < len(text):
+            ch = text[i]
+            if ch == "%" and not is_escaped(text, i):
+                end = text.find("\n", i)
+                if end < 0:
+                    out.append(text[i:])
+                    break
+                out.append(text[i:end + 1])
+                i = end + 1
+                continue
+            if ch != "\\":
+                out.append(ch)
+                i += 1
+                continue
+
+            command_start = i
+            try:
+                name, pos = read_control_sequence(text, i)
+            except LatexError:
+                out.append(ch)
+                i += 1
+                continue
+
+            # Preserve verbatim commands exactly.
+            if name == "verb":
+                p = pos
+                if p < len(text) and text[p] == "*":
+                    p += 1
+                if p >= len(text):
+                    out.append(text[command_start:])
+                    break
+                delimiter = text[p]
+                end = text.find(delimiter, p + 1)
+                if end < 0:
+                    out.append(text[command_start:])
+                    break
+                out.append(text[command_start:end + 1])
+                i = end + 1
+                continue
+
+            # Do not inspect content of verbatim-like environments.
+            if name == "begin":
+                try:
+                    env_name, after_env = read_required_group(text, pos)
+                except LatexError:
+                    out.append(text[command_start:pos])
+                    i = pos
+                    continue
+                if env_name in VERBATIM_ENVS:
+                    end_token = rf"\end{{{env_name}}}"
+                    end = text.find(end_token, after_env)
+                    if end < 0:
+                        out.append(text[command_start:])
+                        break
+                    end += len(end_token)
+                    out.append(text[command_start:end])
+                    i = end
+                    continue
+
+                if env_name in self.remark_envs:
+                    title, new_pos = read_optional(text, after_env)
+                    label = title.strip() if title is not None else "Remark"
+                    out.append("\\medskip\n\\noindent\\textbf{" + label + ".} ")
+                    i = new_pos
+                    continue
+
+                if env_name in self.envs:
+                    env = self.envs[env_name]
+                    try:
+                        args, new_pos = self._read_args(text, after_env, env.nargs, env.optional_default)
+                    except LatexError as exc:
+                        self.warnings.append(f"could not expand environment {env_name}: {exc}")
+                        out.append(text[command_start:after_env])
+                        i = after_env
+                        continue
+                    replacement = substitute_args(env.begin_body, args)
+                    replacement = self.expand(replacement, depth=depth + 1, stack=stack + (f"begin:{env_name}",))
+                    out.append(replacement)
+                    self.env_counts[env_name] += 1
+                    i = new_pos
+                    continue
+
+                out.append(text[command_start:after_env])
+                i = after_env
+                continue
+
+            if name == "end":
+                try:
+                    env_name, after_env = read_required_group(text, pos)
+                except LatexError:
+                    out.append(text[command_start:pos])
+                    i = pos
+                    continue
+                if env_name in self.remark_envs:
+                    out.append("\n\\medskip")
+                    i = after_env
+                    continue
+                if env_name in self.envs:
+                    env = self.envs[env_name]
+                    replacement = self.expand(
+                        env.end_body, depth=depth + 1, stack=stack + (f"end:{env_name}",)
+                    )
+                    out.append(replacement)
+                    self.env_counts[env_name] += 1
+                    i = after_env
+                    continue
+                out.append(text[command_start:after_env])
+                i = after_env
+                continue
+
+            macro = self.macros.get(name)
+            if macro is None:
+                out.append(text[command_start:pos])
+                i = pos
+                continue
+
+            if name in stack:
+                self.warnings.append(f"recursive macro left unchanged: \\{name}")
+                out.append(text[command_start:pos])
+                i = pos
+                continue
+
+            try:
+                replacement, new_pos = self._expand_macro(macro, text, pos, depth, stack)
+            except LatexError as exc:
+                self.warnings.append(f"could not expand \\{name} at offset {command_start}: {exc}")
+                out.append(text[command_start:pos])
+                i = pos
+                continue
+
+            out.append(replacement)
+            self.expansion_counts[name] += 1
+            i = new_pos
+
+        return "".join(out)
+
+    def _read_args(
+        self,
+        text: str,
+        pos: int,
+        nargs: int,
+        optional_default: Optional[str],
+    ) -> tuple[list[str], int]:
+        args: list[str] = []
+        if optional_default is not None:
+            optional, optional_end = read_optional(text, pos)
+            if optional is None:
+                args.append(optional_default)
+            else:
+                args.append(optional)
+                pos = optional_end
+        mandatory = nargs - (1 if optional_default is not None else 0)
+        for _ in range(mandatory):
+            value, pos, _ = read_argument(text, pos)
+            args.append(value)
+        return args, pos
+
+    def _paired_delimiters(
+        self,
+        left: str,
+        right: str,
+        content: str,
+        star: bool,
+        size: Optional[str],
+    ) -> str:
+        left, right = normalize_delimiters(left, right)
+        if star:
+            return rf"\left{left} {content} \right{right}"
+        if size is not None:
+            size = size.strip()
+            if size.startswith("\\"):
+                stem = size[1:]
+                return rf"\{stem}l{left} {content} \{stem}r{right}"
+            return f"{size}{left} {content} {size}{right}"
+        return f"{left} {content} {right}"
+
+    def _expand_macro(
+        self,
+        macro: Macro,
+        text: str,
+        pos: int,
+        depth: int,
+        stack: tuple[str, ...],
+    ) -> tuple[str, int]:
+        if macro.kind == "star_dispatch":
+            p = skip_space(text, pos)
+            starred = p < len(text) and text[p] == "*"
+            if starred:
+                p += 1
+            helper_name = macro.star_helper_name if starred else macro.nostar_helper_name
+            helper = self.macros.get(helper_name or "")
+            if helper is None:
+                raise LatexError(f"missing helper \\{helper_name}")
+            replacement, new_pos = self._expand_macro(
+                helper, text, p, depth + 1, stack + (macro.name,)
+            )
+            return replacement, new_pos
+
+        if macro.kind == "dispatch":
+            first, pos, _ = read_argument(text, pos)
+            probe = skip_space(text, pos)
+            helper = self.macros.get(macro.helper_name or "")
+            if helper is None:
+                raise LatexError(f"missing helper \\{macro.helper_name}")
+            if probe < len(text) and text[probe] == "{":
+                second, pos = read_balanced(text, probe)
+                args = [first, second]
+            else:
+                args = ["", first]
+            replacement = substitute_args(helper.body, args)
+            replacement = self.expand(
+                replacement, depth=depth + 1, stack=stack + (macro.name,)
+            )
+            return replacement, pos
+
+        if macro.kind in {"paired", "pairedx", "pairedxpp"}:
+            p = skip_space(text, pos)
+            star = p < len(text) and text[p] == "*"
+            if star:
+                p += 1
+            size, size_end = read_optional(text, p)
+            if size is not None:
+                p = size_end
+            args, p = self._read_args(text, p, macro.nargs, macro.optional_default)
+            if macro.kind == "paired":
+                content = args[0]
+            else:
+                content = substitute_args(macro.body, args)
+            content = self.expand(content, depth=depth + 1, stack=stack + (macro.name,))
+            paired = self._paired_delimiters(macro.left, macro.right, content, star, size)
+            if macro.kind == "pairedxpp":
+                prefix = self.expand(substitute_args(macro.prefix, args), depth=depth + 1, stack=stack + (macro.name,))
+                suffix = self.expand(substitute_args(macro.suffix, args), depth=depth + 1, stack=stack + (macro.name,))
+                paired = prefix + paired + suffix
+            return paired, p
+
+        args, new_pos = self._read_args(text, pos, macro.nargs, macro.optional_default)
+        replacement = substitute_args(macro.body, args)
+        replacement = self.expand(
+            replacement, depth=depth + 1, stack=stack + (macro.name,)
+        )
+        # xspace is useful inside a macro but should not survive after the macro
+        # package is removed. Source whitespace/punctuation remains untouched.
+        replacement = re.sub(r"\\xspace\s*$", "", replacement)
+        if macro.kind == "operator":
+            replacement = operator_latex(replacement, macro.operator_star)
+        return replacement, new_pos
+
+
+def remove_matching_package_entries(
+    text: str,
+    aliases: set[str],
+    *,
+    keep_lines: bool,
+) -> tuple[str, int]:
+    if keep_lines or not aliases:
+        return text, 0
+
+    pattern = re.compile(
+        r"(?m)^(?P<indent>[ \t]*)\\(?P<cmd>usepackage|RequirePackage)"
+        r"(?P<options>[ \t]*(?:\[[^\]\n]*\])?[ \t]*)"
+        r"\{(?P<packages>[^}\n]*)\}(?P<trailing>[ \t]*(?:%[^\n]*)?)(?P<newline>\n|$)"
+    )
+    removed = 0
+    marker_added = False
+
+    def replacement(match: re.Match[str]) -> str:
+        nonlocal removed, marker_added
+        packages = [p.strip() for p in match.group("packages").split(",") if p.strip()]
+        remaining: list[str] = []
+        for package in packages:
+            base = package.rsplit("/", 1)[-1]
+            if package in aliases or base in aliases:
+                removed += 1
+            else:
+                remaining.append(package)
+        if len(remaining) == len(packages):
+            return match.group(0)
+        marker = ""
+        if not marker_added:
+            marker = SIDE_EFFECT_MARKER
+            marker_added = True
+        if not remaining:
+            return marker
+        return (
+            f"{match.group('indent')}\\{match.group('cmd')}"
+            f"{match.group('options')}{{{','.join(remaining)}}}"
+            f"{match.group('trailing')}{match.group('newline')}"
+            f"{marker}"
+        )
+
+    return pattern.sub(replacement, text), removed
+
+
+def inject_side_effects(text: str, effects: Iterable[str]) -> str:
+    missing = [effect for effect in effects if effect not in text]
+    block = "\n".join(missing) + ("\n" if missing else "")
+    if SIDE_EFFECT_MARKER in text:
+        text = text.replace(SIDE_EFFECT_MARKER, block, 1)
+        return text.replace(SIDE_EFFECT_MARKER, "")
+    if not missing:
+        return text
+    begin = re.search(r"(?m)^\\begin\{document\}", text)
+    if begin:
+        return text[:begin.start()] + block + text[begin.start():]
+    return block + text
+
+
+def normalize_enumerate_options(text: str) -> str:
+    mappings = {
+        "(1)": r"label=(\arabic*)",
+        "1.": r"label=\arabic*.",
+        "(a)": r"label=(\alph*)",
+        "a.": r"label=\alph*.",
+        "(A)": r"label=(\Alph*)",
+        "A.": r"label=\Alph*.",
+        "(i)": r"label=(\roman*)",
+        "i.": r"label=\roman*.",
+        "(I)": r"label=(\Roman*)",
+        "I.": r"label=\Roman*.",
+    }
+    pattern = re.compile(r"\\begin\{enumerate\}\[([^\]]+)\]")
+
+    def repl(match: re.Match[str]) -> str:
+        value = match.group(1).strip()
+        return r"\begin{enumerate}[" + mappings.get(value, value) + "]"
+
+    return pattern.sub(repl, text)
+
+
+def atomic_write(path: Path, content: str, *, mode: int = 0o644) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    temp = Path(temp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(content)
+        os.chmod(temp, mode)
+        os.replace(temp, path)
+    except Exception:
+        try:
+            temp.unlink(missing_ok=True)
+        finally:
+            raise
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="expand_latex_macros.sh",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=(
+            "Expand declarative macros from personal LaTeX style files into ordinary LaTeX.\n"
+            "The script understands common newcommand/operator/paired-delimiter forms and\n"
+            "preserves comments plus verbatim-like environments."
+        ),
+        epilog=r"""
+Examples:
+  # Explicit style files; output defaults to paper_expanded.tex
+  ./expand_latex_macros.sh -s joe_macros.sty -s q_macros.sty paper.tex
+
+  # Add project-only macros not present in any .sty file
+  ./expand_latex_macros.sh \
+    -s joe_macros.sty -s q_macros.sty \
+    -D 'wU=\mathbf{w}_{\mathcal{U}}' \
+    -D 'wT=\mathbf{w}_{\mathcal{T}}' \
+    paper.tex paper_expanded.tex
+
+  # Put those entries in .texexpandrc; it is loaded automatically
+  ./expand_latex_macros.sh --auto paper.tex
+
+  # Atomically replace paper.tex and keep paper.tex.bak
+  ./expand_latex_macros.sh --in-place -s joe_macros.sty paper.tex
+
+Config format:
+  # Lines beginning with # are comments.
+  wU = \mathbf{w}_{\mathcal{U}}
+  wT = \mathbf{w}_{\mathcal{T}}
+
+Scope:
+  This expands macros defined in the files you supply (or private/local .sty
+  files found with --auto). It does not guess definitions absent from those
+  files, and it does not attempt to inline arbitrary TeX programming.
+""",
+    )
+    parser.add_argument("input", type=Path, help="input .tex file")
+    parser.add_argument("output", nargs="?", type=Path, help="output .tex file")
+    parser.add_argument(
+        "-s", "--style", action="append", default=[], type=Path,
+        help="style or preamble file containing definitions; repeatable",
+    )
+    parser.add_argument(
+        "-D", "--define", action="append", default=[], metavar="NAME=BODY",
+        help="manual zero-argument macro definition; repeatable",
+    )
+    parser.add_argument(
+        "--config", action="append", default=[], type=Path,
+        help="file of NAME = LATEX_BODY overrides; repeatable",
+    )
+    parser.add_argument(
+        "--no-default-config", action="store_true",
+        help="do not auto-load .texexpandrc from the input directory/current directory",
+    )
+    parser.add_argument(
+        "--auto", action="store_true",
+        help="resolve non-system/private packages imported by the input (default when no --style is given)",
+    )
+    parser.add_argument(
+        "--no-auto", action="store_true",
+        help="disable automatic private/local package discovery",
+    )
+    parser.add_argument(
+        "--keep-package-lines", action="store_true",
+        help="do not remove usepackage/RequirePackage entries for expanded styles",
+    )
+    parser.add_argument(
+        "--no-side-effects", action="store_true",
+        help="do not preserve simple setlength/setcounter statements from styles",
+    )
+    parser.add_argument(
+        "--remark-env", action="append", default=[], metavar="NAME",
+        help="convert an unresolved theorem-like environment to a bold paragraph",
+    )
+    parser.add_argument(
+        "--normalize-enumerate", action="store_true",
+        help="convert [(1)], [(a)], etc. to enumitem label= syntax",
+    )
+    parser.add_argument(
+        "--in-place", action="store_true",
+        help="replace INPUT atomically and save INPUT.bak",
+    )
+    parser.add_argument(
+        "--no-backup", action="store_true",
+        help="with --in-place, do not create INPUT.bak",
+    )
+    parser.add_argument(
+        "--strict", action="store_true",
+        help="exit nonzero if any supplied macro remains unresolved",
+    )
+    parser.add_argument(
+        "--report-unknown", action="store_true",
+        help="report commands that conservatively look project-specific",
+    )
+    parser.add_argument(
+        "--max-depth", type=int, default=100,
+        help="maximum recursive expansion depth (default: 100)",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
+    return parser
+
+
+def main(argv: list[str]) -> int:
+    args = build_parser().parse_args(argv)
+    input_path = args.input.resolve()
+    if not input_path.is_file():
+        print(f"error: input file not found: {input_path}", file=sys.stderr)
+        return 2
+    if args.in_place and args.output is not None:
+        print("error: OUTPUT cannot be supplied together with --in-place", file=sys.stderr)
+        return 2
+    if args.max_depth < 1:
+        print("error: --max-depth must be positive", file=sys.stderr)
+        return 2
+
+    source_text = input_path.read_text(encoding="utf-8")
+    input_mode = input_path.stat().st_mode & 0o777
+    style_paths: list[Path] = []
+    seen_paths: set[Path] = set()
+
+    for path in args.style:
+        resolved = path.resolve()
+        if not resolved.is_file():
+            print(f"error: definition file not found: {path}", file=sys.stderr)
+            return 2
+        if resolved not in seen_paths:
+            seen_paths.add(resolved)
+            style_paths.append(resolved)
+
+    auto_enabled = (args.auto or not args.style) and not args.no_auto
+    if auto_enabled:
+        for resolved in auto_style_paths(source_text, input_path.parent):
+            if resolved not in seen_paths:
+                seen_paths.add(resolved)
+                style_paths.append(resolved)
+
+    # Default project overrides are deliberately separate from .sty parsing.
+    config_paths: list[Path] = list(args.config)
+    if not args.no_default_config:
+        candidates = [input_path.parent / ".texexpandrc", Path.cwd() / ".texexpandrc"]
+        seen_configs = {path.resolve() for path in config_paths if path.exists()}
+        for candidate in candidates:
+            if candidate.is_file() and candidate.resolve() not in seen_configs:
+                config_paths.append(candidate)
+                seen_configs.add(candidate.resolve())
+
+    if not style_paths and not args.define and not config_paths:
+        print(
+            "error: no definitions found; install/locate the private .sty files, pass --style, "
+            "or add --define/--config entries",
+            file=sys.stderr,
+        )
+        return 2
+
+    macros: dict[str, Macro] = {}
+    envs: dict[str, Environment] = {}
+    aliases: set[str] = set()
+    effects: list[str] = []
+
+    # Later files override earlier ones, matching ordinary LaTeX loading. When
+    # automatic discovery is active, follow private/local package dependencies
+    # recursively while continuing to ignore TeX Live's system packages.
+    for path in style_paths:
+        text = path.read_text(encoding="utf-8")
+        parsed_macros, parsed_envs = parse_definitions(text, str(path))
+        macros.update(parsed_macros)
+        envs.update(parsed_envs)
+        aliases |= parse_provides_package(text, path)
+        for effect in safe_side_effects(text):
+            if effect not in effects:
+                effects.append(effect)
+        if auto_enabled:
+            for dependency in auto_style_paths(text, path.parent):
+                if dependency not in seen_paths:
+                    seen_paths.add(dependency)
+                    style_paths.append(dependency)
+
+    manual_defs: list[tuple[str, str]] = []
+    for config_path in config_paths:
+        if not config_path.is_file():
+            print(f"error: config file not found: {config_path}", file=sys.stderr)
+            return 2
+        manual_defs.extend(read_config(config_path))
+    for spec in args.define:
+        if "=" not in spec:
+            print(f"error: --define expects NAME=BODY, got {spec!r}", file=sys.stderr)
+            return 2
+        name, body = spec.split("=", 1)
+        name = name.strip().lstrip("\\")
+        if not re.fullmatch(r"[A-Za-z@]+", name):
+            print(f"error: invalid macro name in --define: {name!r}", file=sys.stderr)
+            return 2
+        manual_defs.append((name, body))
+    for name, body in manual_defs:
+        macros[name] = Macro(name=name, body=body, source="command-line/config override")
+
+    transformed, removed_count = remove_matching_package_entries(
+        source_text, aliases, keep_lines=args.keep_package_lines
+    )
+    if not args.no_side_effects:
+        transformed = inject_side_effects(transformed, effects)
+    else:
+        transformed = transformed.replace(SIDE_EFFECT_MARKER, "")
+
+    expander = Expander(
+        macros, envs, max_depth=args.max_depth, remark_envs=set(args.remark_env)
+    )
+    try:
+        transformed = expander.expand(transformed)
+    except LatexError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.normalize_enumerate:
+        transformed = normalize_enumerate_options(transformed)
+
+    remaining_defined = probable_custom_commands(transformed, set()) & set(macros)
+    unknown = probable_custom_commands(transformed, set(macros) | set(envs))
+
+    if args.in_place:
+        output_path = input_path
+        if not args.no_backup:
+            backup = input_path.with_name(input_path.name + ".bak")
+            shutil.copy2(input_path, backup)
+            print(f"backup: {backup}", file=sys.stderr)
+    elif args.output is not None:
+        output_path = args.output.resolve()
+    else:
+        suffix = input_path.suffix or ".tex"
+        output_path = input_path.with_name(input_path.stem + "_expanded" + suffix)
+
+    atomic_write(output_path, transformed, mode=input_mode)
+
+    total_expansions = sum(expander.expansion_counts.values())
+    used = sorted((name, count) for name, count in expander.expansion_counts.items() if count)
+    print(f"wrote: {output_path}")
+    print(f"styles read: {len(style_paths)}; package entries removed: {removed_count}")
+    print(f"macro expansions: {total_expansions}; distinct macros expanded: {len(used)}")
+    if used:
+        summary = ", ".join(f"\\{name}×{count}" for name, count in used)
+        print(f"expanded: {summary}")
+
+    for warning in dict.fromkeys(expander.warnings):
+        print(f"warning: {warning}", file=sys.stderr)
+
+    if remaining_defined:
+        names = ", ".join(rf"\{name}" for name in sorted(remaining_defined))
+        print(f"warning: supplied macros still present: {names}", file=sys.stderr)
+        if args.strict:
+            return 3
+
+    if args.report_unknown and unknown:
+        names = ", ".join(rf"\{name}" for name in sorted(unknown))
+        print(f"possible unresolved project commands: {names}", file=sys.stderr)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
+PY

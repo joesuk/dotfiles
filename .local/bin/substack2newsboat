@@ -1,0 +1,32 @@
+#!/bin/sh
+# Convert Substack subscription JSON into newsboat feed lines. Sources that work:
+#   curl https://substack.com/api/v1/user/<handle>/public_profile   (public, lists all subs)
+#   https://substack.com/api/v1/subscriptions?tvOnly=false            (logged in; may be partial)
+# Appends any new feeds to ~/.config/newsboat/urls, skipping ones already present.
+# Usage: substack2newsboat subscriptions.json
+set -e
+json="${1:?usage: substack2newsboat subscriptions.json}"
+urls="${XDG_CONFIG_HOME:-$HOME/.config}/newsboat/urls"
+
+if jq -e '.errors' "$json" >/dev/null 2>&1; then
+    echo "Substack returned an error instead of your subscriptions:" >&2
+    jq -r '.errors[] | .msg' "$json" >&2
+    echo "Re-save https://substack.com/api/v1/subscriptions?tvOnly=false while logged in." >&2
+    exit 1
+fi
+
+# Find every publication object anywhere in the document, dedup by subdomain.
+jq -r '[.. | objects | select(has("subdomain") and .subdomain != null)]
+  | unique_by(.subdomain) | .[]
+  | (if (.custom_domain // "") != "" then "https://\(.custom_domain)/feed"
+     else "https://\(.subdomain).substack.com/feed" end)
+    + " \"" + ((.name // .subdomain) | gsub("\""; "")) + "\" substack"' "$json" |
+while IFS= read -r line; do
+    feed="${line%% *}"
+    if grep -qF "$feed" "$urls"; then
+        printf 'skip (already present): %s\n' "$feed"
+    else
+        printf '%s\n' "$line" >> "$urls"
+        printf 'added: %s\n' "$line"
+    fi
+done

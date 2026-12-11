@@ -3,7 +3,7 @@
 #
 # Pulls "pomo/work.log" off Drive with gdrive-sync -- the same one-file pull
 # as `gsync pomo/work.log` -- which lands it at
-# ~/dox/mac-documents/pomo/work.log, then merges that into the pomo repo's
+# ~/dox/mac-desktop/pomo/work.log, then merges that into the pomo repo's
 # work.log and drops duplicate lines (first occurrence kept, order
 # preserved). The pulled file is left alone: it is a Drive mirror, not a
 # download, and the next pull overwrites it anyway.
@@ -14,7 +14,7 @@
 #   pomo-sync FILE    skip the pull, merge FILE instead
 
 dst="$HOME/dox/pomo/work.log"
-mirror="${GDRIVE_LOCAL:-$HOME/dox/mac-documents}/pomo/work.log"
+mirror="${GDRIVE_LOCAL:-$HOME/dox/mac-desktop}/pomo/work.log"
 remote="pomo/work.log"
 
 pull=1

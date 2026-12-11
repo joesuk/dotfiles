@@ -1,0 +1,54 @@
+#!/bin/sh
+# Mount Google Drive at ~/gdrive with rclone's FUSE VFS. Idempotent: safe to
+# call from xprofile on every login. `-u` unmounts.
+#
+# Files are fetched on demand and cached under ~/.cache/rclone/vfs, so the
+# mount costs almost no disk until you actually open things.
+
+MNT="${GDRIVE_MNT:-$HOME/gdrive}"
+REMOTE="gdrive-all:"   # combine: mydrive/ + mac-desktop/
+AUTH="gdrive:"         # the stanza that actually holds the OAuth token
+LOG="${XDG_CACHE_HOME:-$HOME/.cache}/rclone-gdrive.log"
+
+mounted() { grep -qF " $MNT fuse.rclone " /proc/mounts; }
+
+if [ "$1" = "-u" ] || [ "$1" = "--unmount" ]; then
+	mounted || { echo "gdrive-mount: $MNT is not mounted." >&2; exit 0; }
+	# EBUSY here is usually a desktop thumbnailer stat'ing the dir, not real
+	# work in flight; -z detaches now and cleans up when the last ref drops.
+	fusermount3 -u "$MNT" 2>/dev/null && exit 0
+	echo "gdrive-mount: $MNT busy, detaching lazily." >&2
+	fusermount3 -uz "$MNT"
+	exit $?
+fi
+
+mounted && exit 0
+mkdir -p "$MNT"
+
+# A remote with no OAuth token mounts "successfully" and then fails on every
+# read, so check reachability first and say what to do about it. At login the
+# network may not be up yet, so `-w SECS` retries instead of giving up.
+wait=0
+[ "$1" = "-w" ] && wait="$2"
+until rclone about "$REMOTE" >/dev/null 2>&1; do
+	[ "$wait" -gt 0 ] || {
+		echo "gdrive-mount: '$REMOTE' is unreachable (no network, or not authorized)." >&2
+		echo "              Authorize it with:  rclone config reconnect $AUTH" >&2
+		exit 1
+	}
+	sleep 5
+	wait=$((wait - 5))
+done
+
+exec </dev/null >/dev/null 2>&1 rclone mount "$REMOTE" "$MNT" \
+	--vfs-cache-mode full \
+	--vfs-cache-max-size 5G \
+	--vfs-cache-max-age 168h \
+	--dir-cache-time 72h \
+	--poll-interval 15s \
+	--vfs-read-chunk-size 32M \
+	--vfs-read-chunk-size-limit 512M \
+	--umask 022 \
+	--log-level INFO \
+	--log-file "$LOG" \
+	--daemon

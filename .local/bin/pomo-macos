@@ -1,0 +1,388 @@
+#!/usr/bin/env bash
+
+# Work Timer - continuous running timer with daily/weekly tracking
+# macOS build (BSD date / BSD stty). Linux original lives in `pomo`.
+# Data stored in /Users/joesuk/Documents/pomo/work.log
+# (Old 50-min pomodoro logs frozen in pomos.log, superseded 2026-07-07)
+#
+# Usage:
+#   pomo              Start the timer
+#   pomo stats        Show weekly hour count (and today)
+#   pomo week [date]  Bare week total, e.g. "12h34m". No date: current week
+#                     (for status bar). With date: week containing that date.
+#   pomo last         Bare previous-week total (Mon 9am -> Mon 9am)
+#   pomo sessions [n] Show last n work sessions (default 15)
+#   pomo add <min>    Manually log <min> minutes ending now
+#   pomo help         Show help
+#
+# During timer:
+#   space - Pause/resume (each running stretch is logged as a session)
+#   q     - Quit (logs current session)
+#   c     - Cancel current session (asks confirmation, no log)
+#
+# Day boundary: 9am -> next day 8:59:59am
+# Week: Monday 9am -> following Monday 8:59:59am
+# Sessions spanning 9am are split into two log entries.
+
+POMO_DIR="/Users/joesuk/Documents/pomo"
+WORK_LOG="$POMO_DIR/work.log"
+STATE_FILE="$POMO_DIR/state"
+DAY_CUTOFF=9  # 9am
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
+NC='\033[0m'
+BOLD='\033[1m'
+
+init() {
+    mkdir -p "$POMO_DIR"
+    touch "$WORK_LOG"
+}
+
+# --- BSD date helpers --------------------------------------------------------
+# macOS date has no -d; epoch -> string is -r, relative math is -v,
+# and parsing a string needs -j -f.
+
+ts_fmt() {
+    # ts_fmt <epoch> <strftime-format>
+    date -r "$1" "+$2"
+}
+
+parse_dt() {
+    # parse_dt "YYYY-MM-DD HH:MM:SS" [-v adjustments...] -> epoch
+    local when=$1; shift
+    date -j "$@" -f "%Y-%m-%d %H:%M:%S" "$when" +%s
+}
+
+cutoff_days_ago() {
+    # 9am, $1 days ago (0 = today)
+    local back=${1:-0}
+    if [ "$back" -eq 0 ]; then
+        date -v"${DAY_CUTOFF}"H -v0M -v0S +%s
+    else
+        date -v-"${back}"d -v"${DAY_CUTOFF}"H -v0M -v0S +%s
+    fi
+}
+# -----------------------------------------------------------------------------
+
+fmt_hm() {
+    # seconds -> "Xh Ym"
+    local secs=$1
+    printf "%dh %02dm" $((secs / 3600)) $(((secs % 3600) / 60))
+}
+
+fmt_hms() {
+    local secs=$1
+    printf "%02d:%02d:%02d" $((secs / 3600)) $(((secs % 3600) / 60)) $((secs % 60))
+}
+
+get_day_start() {
+    # Current "day" starts at 9am (or yesterday 9am if before 9am now)
+    if [ "$(date +%H)" -lt $DAY_CUTOFF ]; then
+        cutoff_days_ago 1
+    else
+        cutoff_days_ago 0
+    fi
+}
+
+get_week_start() {
+    # Week: Monday 9am -> following Monday 8:59:59am
+    local dow hour back
+    dow=$(date +%u)
+    hour=$(date +%H)
+    if [ "$dow" -eq 1 ] && [ "$hour" -lt $DAY_CUTOFF ]; then
+        back=7
+    else
+        back=$((dow - 1))
+    fi
+    cutoff_days_ago "$back"
+}
+
+next_9am_after() {
+    # Given a timestamp, return the next 9am strictly after it
+    local ts=$1 day nine
+    day=$(ts_fmt "$ts" "%Y-%m-%d")
+    nine=$(parse_dt "$day 0$DAY_CUTOFF:00:00")
+    if [ "$ts" -lt "$nine" ]; then
+        echo "$nine"
+    else
+        parse_dt "$day 0$DAY_CUTOFF:00:00" -v+1d
+    fi
+}
+
+log_session() {
+    # Logs a session, splitting at 9am boundaries
+    local start=$1
+    local end=$2
+    [ "$end" -le "$start" ] && return
+
+    local boundary=$(next_9am_after "$start")
+    while [ "$boundary" -lt "$end" ]; do
+        echo "$start|$boundary|$((boundary - start))" >> "$WORK_LOG"
+        start=$boundary
+        boundary=$(next_9am_after "$start")
+    done
+    echo "$start|$end|$((end - start))" >> "$WORK_LOG"
+}
+
+sum_since() {
+    # Sum durations of entries ending after timestamp $1
+    awk -F'|' -v cutoff="$1" '$2 > cutoff {sum += $3} END {print sum + 0}' "$WORK_LOG"
+}
+
+today_total()  { sum_since "$(get_day_start)"; }
+week_total()   { sum_since "$(get_week_start)"; }
+
+fmt_bar() {
+    # compact "12h34m" format for status bar
+    printf "%dh%02dm\n" $(($1 / 3600)) $((($1 % 3600) / 60))
+}
+
+bar_week() {
+    # No arg: current week total (includes live session if heartbeat fresh).
+    # With a date arg: total for the week (Mon 9am -> Mon 9am) containing that date.
+    if [ -n "$1" ]; then
+        local ref_noon
+        ref_noon=$(parse_dt "$1 12:00:00" 2>/dev/null)
+        if [ -z "$ref_noon" ]; then
+            echo "Invalid date: $1 (try YYYY-MM-DD)" >&2
+            exit 1
+        fi
+        local ref_dow=$(ts_fmt "$ref_noon" "%u")
+        local wk_start
+        if [ "$ref_dow" -eq 1 ]; then
+            wk_start=$(parse_dt "$1 0$DAY_CUTOFF:00:00")
+        else
+            wk_start=$(parse_dt "$1 0$DAY_CUTOFF:00:00" -v-$((ref_dow - 1))d)
+        fi
+        local wk_end=$((wk_start + 7 * 86400))
+        local total=$(awk -F'|' -v lo="$wk_start" -v hi="$wk_end" \
+            '$2 > lo && $2 <= hi {sum += $3} END {print sum + 0}' "$WORK_LOG" 2>/dev/null)
+        fmt_bar "${total:-0}"
+        return
+    fi
+
+    local total=$(week_total)
+    if [ -f "$STATE_FILE" ]; then
+        local seg_start last_beat now
+        IFS='|' read -r seg_start last_beat < "$STATE_FILE"
+        now=$(date +%s)
+        if [ -n "$seg_start" ] && [ -n "$last_beat" ] && [ $((now - last_beat)) -lt 60 ]; then
+            total=$((total + now - seg_start))
+        fi
+    fi
+    fmt_bar "$total"
+}
+
+bar_last_week() {
+    # Previous week total: (week_start - 7d, week_start], plain output
+    local week_start=$(get_week_start)
+    local lo=$((week_start - 7 * 86400))
+    local total=$(awk -F'|' -v lo="$lo" -v hi="$week_start" \
+        '$2 > lo && $2 <= hi {sum += $3} END {print sum + 0}' "$WORK_LOG" 2>/dev/null)
+    fmt_bar "${total:-0}"
+}
+
+show_stats() {
+    local wk=$(week_total)
+    local td=$(today_total)
+    local ws=$(ts_fmt "$(get_week_start)" "%b %d %H:%M")
+    echo -e "${CYAN}------------------------------------${NC}"
+    echo -e "${BOLD}Week (since $ws):${NC} ${GREEN}$(fmt_hm $wk)${NC}"
+    echo -e "${BOLD}Today:${NC} ${GREEN}$(fmt_hm $td)${NC}"
+    echo -e "${CYAN}------------------------------------${NC}"
+}
+
+show_sessions() {
+    local limit=${1:-15}
+    echo -e "\n${BOLD}Recent sessions:${NC}\n"
+    if [ ! -s "$WORK_LOG" ]; then
+        echo "No sessions recorded yet."
+        return
+    fi
+    tail -n "$limit" "$WORK_LOG" | while IFS='|' read -r s e d; do
+        echo -e "  $(ts_fmt "$s" '%a %m-%d %H:%M') -> $(ts_fmt "$e" '%H:%M')  ($(fmt_hm $d))"
+    done
+    echo ""
+    show_stats
+}
+
+add_time() {
+    local minutes=$1
+    if ! [[ "$minutes" =~ ^[0-9]+$ ]]; then
+        echo "Error: provide minutes as a number."
+        exit 1
+    fi
+    local now=$(date +%s)
+    log_session "$((now - minutes * 60))" "$now"
+    echo -e "${GREEN}Logged ${minutes} minutes.${NC}"
+    show_stats
+}
+
+notify() {
+    if command -v terminal-notifier &>/dev/null; then
+        terminal-notifier -title "Work Timer" -message "$1" &>/dev/null
+    elif command -v osascript &>/dev/null; then
+        osascript -e "display notification \"$1\" with title \"Work Timer\"" &>/dev/null
+    fi
+    printf "\a"
+}
+
+recover_crash() {
+    # If state file exists, a previous run died without logging
+    [ -f "$STATE_FILE" ] || return
+    IFS='|' read -r seg_start last_beat < "$STATE_FILE"
+    if [ -n "$seg_start" ] && [ -n "$last_beat" ] && [ "$last_beat" -gt "$seg_start" ] 2>/dev/null; then
+        local dur=$((last_beat - seg_start))
+        echo -e "${YELLOW}Found unlogged session from a previous run:${NC}"
+        echo "  $(ts_fmt "$seg_start" '%a %H:%M') -> $(ts_fmt "$last_beat" '%H:%M') ($(fmt_hm $dur))"
+        read -p "Log it? [Y/n] " confirm
+        if [[ ! "$confirm" =~ ^[Nn]$ ]]; then
+            log_session "$seg_start" "$last_beat"
+            echo -e "${GREEN}Recovered.${NC}"
+        fi
+    fi
+    rm -f "$STATE_FILE"
+}
+
+run_timer() {
+    recover_crash
+
+    local today_base=$(today_total)
+    local week_base=$(week_total)
+    local day_start=$(get_day_start)
+    local day_end=$(next_9am_after "$day_start")
+
+    local seg_start=$(date +%s)
+    local seg_elapsed=0
+    local paused=0
+    local last_beat=$seg_start
+    local next_chime=3600
+
+    echo ""
+    echo -e "${GREEN}Timer started.${NC} ${YELLOW}[space]${NC} pause/resume  ${YELLOW}[q]${NC} quit  ${YELLOW}[c]${NC} cancel session"
+    echo ""
+
+    local tty_save=$(stty -g 2>/dev/null)
+    stty -echo -icanon min 0 time 0 2>/dev/null
+    trap 'stty "$tty_save" 2>/dev/null; [ "$paused" -eq 0 ] && log_session "$seg_start" "$(date +%s)"; rm -f "$STATE_FILE"; exit 0' INT TERM
+
+    while true; do
+        local now=$(date +%s)
+        local live=0
+
+        if [ "$paused" -eq 0 ]; then
+            seg_elapsed=$((now - seg_start))
+            live=$seg_elapsed
+
+            # Heartbeat every 30s for crash recovery
+            if [ $((now - last_beat)) -ge 30 ]; then
+                echo "$seg_start|$now" > "$STATE_FILE"
+                last_beat=$now
+            fi
+
+            # Hourly chime
+            if [ "$seg_elapsed" -ge "$next_chime" ]; then
+                notify "$((next_chime / 3600)) hour(s) this session. Today: $(fmt_hm $((today_base + seg_elapsed)))"
+                next_chime=$((next_chime + 3600))
+            fi
+
+            # Crossed 9am? Log up to now, start fresh segment, rebase totals
+            if [ "$now" -ge "$day_end" ]; then
+                log_session "$seg_start" "$now"
+                seg_start=$now
+                seg_elapsed=0
+                live=0
+                next_chime=3600
+                last_beat=$now
+                today_base=$(today_total)
+                week_base=$(week_total)
+                day_start=$(get_day_start)
+                day_end=$(next_9am_after "$day_start")
+            fi
+
+            local status="${GREEN}RUN${NC}"
+        else
+            local status="${YELLOW}PAUSED${NC}"
+        fi
+
+        printf "\r\033[K${BOLD}[%b] %s${NC}  today: ${GREEN}%s${NC}  week: ${GREEN}%s${NC}" \
+            "$status" "$(fmt_hms $seg_elapsed)" \
+            "$(fmt_hm $((today_base + live)))" \
+            "$(fmt_hm $((week_base + live)))"
+
+        local key=$(dd bs=1 count=1 2>/dev/null)
+        case "$key" in
+            " ")
+                if [ "$paused" -eq 0 ]; then
+                    # Pause: log the running segment
+                    log_session "$seg_start" "$(date +%s)"
+                    rm -f "$STATE_FILE"
+                    today_base=$(today_total)
+                    week_base=$(week_total)
+                    paused=1
+                    seg_elapsed=0
+                else
+                    # Resume: start a new segment
+                    seg_start=$(date +%s)
+                    seg_elapsed=0
+                    last_beat=$seg_start
+                    next_chime=3600
+                    paused=0
+                fi
+                ;;
+            q|Q)
+                if [ "$paused" -eq 0 ]; then
+                    log_session "$seg_start" "$(date +%s)"
+                fi
+                rm -f "$STATE_FILE"
+                stty "$tty_save" 2>/dev/null
+                echo ""
+                show_stats
+                exit 0
+                ;;
+            c|C)
+                if [ "$paused" -eq 0 ]; then
+                    stty "$tty_save" 2>/dev/null
+                    echo ""
+                    read -p "Discard current session ($(fmt_hms $seg_elapsed)) without logging? [y/N] " confirm
+                    if [[ "$confirm" =~ ^[Yy]$ ]]; then
+                        rm -f "$STATE_FILE"
+                        echo -e "${RED}Discarded.${NC}"
+                        exit 0
+                    fi
+                    stty -echo -icanon min 0 time 0 2>/dev/null
+                fi
+                ;;
+        esac
+
+        sleep 1
+    done
+}
+
+if date -j +%s &>/dev/null; then :; else
+    echo "This is the macOS/BSD build of pomo; your \`date\` looks like GNU coreutils." >&2
+    echo "Use the Linux \`pomo\` script instead." >&2
+    exit 1
+fi
+
+init
+
+case "${1:-}" in
+    stats)        show_stats ;;
+    week)         bar_week "${2:-}" ;;
+    last)         bar_last_week ;;
+    sessions)     show_sessions "${2:-15}" ;;
+    add)          add_time "${2:-}" ;;
+    help|--help|-h)
+        sed -n '/^# Work Timer/,/^# Sessions spanning/p' "$0" | sed 's/^# \{0,1\}//'
+        ;;
+    "")           run_timer ;;
+    *)
+        echo "Unknown command: $1"
+        echo "Run 'pomo help' for usage."
+        exit 1
+        ;;
+esac

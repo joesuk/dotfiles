@@ -1,0 +1,122 @@
+#!/bin/sh
+# Pull files from "Computers > My Mac > Desktop" in Google Drive down to a
+# local mirror. ONE WAY: Drive is the source of truth. Nothing runs in the
+# background -- this only moves bytes when you run it.
+#
+#   gdrive-sync -l             list what is on Drive, with sizes
+#   gdrive-sync -l report      list only paths matching "report"
+#   gdrive-sync FILE           pull one file (or one subfolder), never deletes
+#   gdrive-sync                pull EVERYTHING, mirroring deletions too
+#   gdrive-sync -n ...         dry run: show what would happen, touch nothing
+#   gdrive-sync -u             list recoverable files from past full syncs
+
+set -e
+
+SRC="gdrive-all:mac-desktop"
+DST="${GDRIVE_LOCAL:-$HOME/dox/mac-desktop}"
+MARKER=".gdrive-sync-root"
+TRASHDIR="${XDG_CACHE_HOME:-$HOME/.cache}/gdrive-sync-trash"
+
+# macOS writes U+202F (narrow no-break space) before AM/PM in screenshot and
+# screen-recording names, and U+00A0 shows up in hand-edited ones. Fold them to
+# a plain space so a name retyped with an ordinary space still matches.
+UNSPACE='s/\xe2\x80\xaf/ /g; s/\xc2\xa0/ /g; s/\xe2\x80\x89/ /g; s/\xe2\x80\x87/ /g'
+
+DRY=""
+if [ "$1" = "-n" ] || [ "$1" = "--dry-run" ]; then
+	DRY="--dry-run"
+	shift
+fi
+
+case "$1" in
+-u | --undo)
+	[ -d "$TRASHDIR" ] || { echo "gdrive-sync: nothing has been replaced yet."; exit 0; }
+	echo "Replaced/deleted files are kept here for 30 days:"
+	du -sh "$TRASHDIR"/* 2>/dev/null | sort -k2 | tail -20
+	exit 0
+	;;
+-l | --list)
+	shift
+	rclone lsl "$SRC" 2>/dev/null |
+		awk -v pat="$1" '
+			pat == "" || tolower($0) ~ tolower(pat) {
+				size = $1
+				path = substr($0, index($0, $4))
+				unit = "B "; if (size > 1048576) { size /= 1048576; unit = "MB" }
+				else if (size > 1024) { size /= 1024; unit = "KB" }
+				printf "%8.1f %s  %s\n", size, unit, path
+			}' |
+		sort -k3
+	exit 0
+	;;
+-*) echo "gdrive-sync: unknown option '$1' (try -l, -n or -u)" >&2; exit 2 ;;
+esac
+
+mkdir -p "$DST"
+[ -n "$DRY" ] || : > "$DST/$MARKER"
+
+# ---- one file or folder: copy, which only ever adds and overwrites ----------
+if [ -n "$1" ]; then
+	WANT="${1#/}"
+	LIST=$(rclone lsf "$SRC" -R 2>/dev/null)
+
+	# Resolve WANT against the real listing rather than trusting it verbatim.
+	# macOS puts U+202F (narrow no-break space) before AM/PM in "Screen
+	# Recording ... 8.41.52 AM.mov", so a name retyped with an ordinary space
+	# never matches. Fall back to a case-insensitive substring so a
+	# distinctive fragment is enough.
+	# Match against a copy with exotic spaces folded to ASCII, then map the
+	# hit back to the original path by line number so the real bytes are used.
+	LISTN=$(printf '%s\n' "$LIST" | sed "$UNSPACE")
+	WANTN=$(printf '%s' "$WANT" | sed "$UNSPACE")
+	HITS=$(printf '%s\n' "$LISTN" | grep -nFxi -- "$WANTN" | cut -d: -f1 || true)
+	[ -z "$HITS" ] && HITS=$(printf '%s\n' "$LISTN" | grep -nFi -- "$WANTN" | cut -d: -f1 || true)
+	REL=""
+	for n in $HITS; do
+		REL="$REL$(printf '%s\n' "$LIST" | sed -n "${n}p")
+"
+	done
+	REL=$(printf '%s' "$REL")   # drop the trailing newline
+
+	COUNT=$(printf '%s' "$REL" | grep -c . || true)
+	if [ "$COUNT" -eq 0 ]; then
+		echo "gdrive-sync: nothing on Drive matches '$WANT'." >&2
+		echo "             Browse what is there with:  gdrive-sync -l" >&2
+		exit 1
+	elif [ "$COUNT" -gt 1 ]; then
+		echo "gdrive-sync: '$WANT' matches $COUNT items -- be more specific:" >&2
+		printf '%s\n' "$REL" | sed 's/^/    /' >&2
+		exit 2
+	fi
+
+	REL="${REL%/}"   # lsf marks directories with a trailing slash
+	[ "$REL" = "$WANT" ] || echo "matched: $REL"
+	mkdir -p "$(dirname "$DST/$REL")"
+	# copyto keeps the name for a single file and the layout for a folder.
+	rclone copyto "$SRC/$REL" "$DST/$REL" $DRY --progress --transfers 4
+	[ -n "$DRY" ] && echo "(dry run -- nothing was changed)" || echo "-> $DST/$REL"
+	exit 0
+fi
+
+# ---- no argument: mirror the whole folder, deletions included ---------------
+# `sync` makes DST identical to SRC, so refuse to aim it at a directory this
+# script did not create -- one wrong GDRIVE_LOCAL would otherwise wipe it.
+if [ ! -e "$DST/$MARKER" ] && [ -n "$(ls -A "$DST" 2>/dev/null)" ]; then
+	echo "gdrive-sync: refusing to mirror into $DST" >&2
+	echo "             It is non-empty and was not created by this script, so a full" >&2
+	echo "             sync would delete everything in it that is not on Drive." >&2
+	echo "             If you really mean it:  touch $DST/$MARKER" >&2
+	exit 1
+fi
+
+STAMP="$TRASHDIR/$(date +%Y%m%d-%H%M%S)"
+rclone sync "$SRC" "$DST" $DRY \
+	--backup-dir "$STAMP" \
+	--exclude "/$MARKER" \
+	--progress --transfers 4 --checkers 8 --log-level NOTICE
+
+rmdir "$STAMP" 2>/dev/null || true
+[ -d "$TRASHDIR" ] && find "$TRASHDIR" -mindepth 1 -maxdepth 1 -type d -mtime +30 \
+	-exec rm -rf {} + 2>/dev/null || true
+[ -n "$DRY" ] && echo "(dry run -- nothing was changed)"
+exit 0
