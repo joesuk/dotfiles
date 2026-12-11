@@ -46,7 +46,3 @@ user_pref("browser.places.speculativeConnect.enabled", false);
 
 // Fewer web content processes (default 8): less RAM with many tabs.
 user_pref("dom.ipc.processCount", 4);
-
-// Cap repaint rate at 30fps (default = monitor rate). Fewer redraws during
-// streaming text / animations; scrolling is visibly choppier. Delete to undo.
-user_pref("layout.frame_rate", 30);
