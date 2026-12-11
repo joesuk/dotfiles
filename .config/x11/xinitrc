@@ -25,6 +25,10 @@ fi
 
 #systemctl enable netctl-auto@ninanina.service
 #ssh-agent dwm > /tmp/dwm.log 2>&1
-#fcitx5 > /tmp/fcitx5.log 2>&1 &
+# Start the session bus here (instead of `dbus-launch dwm`) so fcitx5 and dwm
+# share it: GTK/Qt apps reach fcitx5 over D-Bus, so fcitx5 must be on the same
+# bus as everything dwm launches.
+eval "$(dbus-launch --sh-syntax --exit-with-session)"
 dbus-update-activation-environment --all
-dbus-launch ssh-agent dwm > /tmp/dwm.log 2>&1
+fcitx5 -d > /tmp/fcitx5.log 2>&1
+ssh-agent dwm > /tmp/dwm.log 2>&1
