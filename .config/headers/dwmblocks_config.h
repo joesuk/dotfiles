@@ -19,6 +19,7 @@ static const Block blocks[] = {
 	/*{"",	"sb-torrent",	20,	7},*/
 	  /*{"",	"sb-days",	10000,	16},*/
 	  {"",	"pomo-week",	60,	16},
+	  {"",	"sb-disk",	600,	16},
 	  {"",	"sb-nettraf",	5,	16},
 	 {"",	"sb-memory",	10,	14},
 	 {"",	"sb-cpu",		10,	18},
@@ -26,6 +27,7 @@ static const Block blocks[] = {
 	/* {"",	"sb-moonphase",	18000,	17}, */
 	/*{"",	"sb-mailbox",	180,	12},*/
 	{"",	"sb-volume 2> /dev/null",	0,	10},
+	{"",	"sb-hogs",	30,	19},
 	{"",	"sb-battery",	5,	3},
 	{"",	"sb-getpmode",	5,	3},
 	{"",	"sb-clock",	60,	1},

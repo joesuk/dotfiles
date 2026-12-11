@@ -1,0 +1,92 @@
+#!/bin/sh
+
+# Shows 🐷 in the bar when something is quietly draining the battery:
+#   🔇  an app is holding the sound card open while playing silence
+#   🔥  a Firefox tab process has been busy for several minutes
+# Prints nothing when all is well or when on AC. Sends one notification when a
+# hog first appears. Click for details.
+
+AUDIO_SECS=120	# an open stream must stay silent this long to count
+CPU_PCT=15	# percent of one core...
+CPU_SECS=300	# ...averaged over this many seconds
+
+dir="${XDG_RUNTIME_DIR:-/tmp}/sb-hogs"
+mkdir -p "$dir"
+
+case $BLOCK_BUTTON in
+	1) notify-send "🐷 Battery hogs" "$(cat "$dir/report" 2>/dev/null || echo "None right now.")" ;;
+	3) notify-send "🐷 Battery hog module" "Only active on battery.
+🔇: silent audio stream held open for ${AUDIO_SECS}s (keeps the CPU awake)
+🔥: Firefox tab process over ${CPU_PCT}% of a core for $((CPU_SECS / 60)) min
+- Click for details.
+- Match a pid in Firefox's about:processes to find the tab." ;;
+	6) "$TERMINAL" -e "$EDITOR" "$0" ;;
+esac
+
+# Only matters on battery. Forget everything while plugged in.
+grep -qs Discharging /sys/class/power_supply/BAT?*/status || { rm -f "$dir"/*; exit 0; }
+
+now=$(date +%s)
+
+# --- Audio: playing (uncorked) streams, as "app: title".
+streams=$(pactl list sink-inputs 2>/dev/null | awk '
+	function val(s) { sub(/^[^"]*"/, "", s); sub(/"$/, "", s); return s }
+	function flush() { if (id != "" && corked == "no") printf "%s: %s\n", app, media; id = "" }
+	/^Sink Input #/ { flush(); id = $3; corked = ""; app = "?"; media = "?" }
+	/Corked:/ { corked = $2 }
+	/application.name = / { app = val($0) }
+	/media.name = / { media = val($0) }
+	END { flush() }')
+
+# True if a quarter second of the speaker output is digital silence.
+silent() {
+	timeout 2 parec --latency-msec=50 -d @DEFAULT_MONITOR@ --format=s16le --rate=8000 --channels=1 2>/dev/null |
+		head -c 4000 | od -An -v -t d2 |
+		awk '{ for (i = 1; i <= NF; i++) { v = $i < 0 ? -$i : $i; if (v > m) m = v; n++ } }
+			END { exit !(n > 0 && m <= 8) }'
+}
+
+audio=""
+if [ -n "$streams" ] && silent; then
+	[ -f "$dir/silent_since" ] || echo "$now" > "$dir/silent_since"
+	[ $((now - $(cat "$dir/silent_since"))) -ge "$AUDIO_SECS" ] && audio="$streams"
+else
+	rm -f "$dir/silent_since"
+fi
+
+# --- CPU: average use of each Firefox process over the last CPU_SECS.
+# History lines are "time pid cpu-ticks name"; the oldest line for a pid is its baseline.
+# Tab and helper processes only: the main Firefox process just mirrors whatever the tabs do.
+pids=$(pgrep -f '^[^ ]*/firefox -contentproc')
+[ -n "$pids" ] && cat $(printf '/proc/%s/stat ' $pids) 2>/dev/null | awk -v now="$now" '{
+	pid = $1; s = $0; sub(/^[0-9]+ \(/, "", s)
+	name = s; sub(/\) .*$/, "", name); gsub(/ /, "_", name)
+	sub(/^.*\) /, "", s); split(s, f, " ")
+	print now, pid, f[12] + f[13], name }' >> "$dir/hist"
+touch "$dir/hist"
+awk -v now="$now" -v w="$CPU_SECS" '$1 >= now - w - 60' "$dir/hist" > "$dir/hist.new" && mv "$dir/hist.new" "$dir/hist"
+
+cpu=$(awk -v now="$now" -v w="$CPU_SECS" -v thr="$CPU_PCT" -v hz="$(getconf CLK_TCK)" '
+	!($2 in t0) { t0[$2] = $1; c0[$2] = $3 }
+	$1 == now { c1[$2] = $3; name[$2] = $4 }
+	END { for (p in c1) { dt = now - t0[p]; if (dt < w - 20) continue
+		pct = (c1[p] - c0[p]) / hz / dt * 100
+		if (pct >= thr) printf "%s pid %s: %.0f%% of a core over %d min\n", name[p], p, pct, dt / 60 } }' "$dir/hist")
+
+# --- Report.
+icons=""
+: > "$dir/report"
+[ -n "$audio" ] && icons="$icons🔇" && printf 'Silent audio stream held open:\n%s\n' "$audio" >> "$dir/report"
+[ -n "$cpu" ] && icons="$icons🔥" && printf 'Busy Firefox process (find the pid in about:processes):\n%s\n' "$cpu" >> "$dir/report"
+
+if [ -n "$icons" ]; then
+	# Notify once per distinct set of hogs, not on every refresh.
+	key="$audio|$(echo "$cpu" | awk '{ print $3 }')"
+	if [ "$key" != "$(cat "$dir/notified" 2>/dev/null)" ]; then
+		notify-send "🐷 Battery hog" "$(cat "$dir/report")"
+		printf '%s' "$key" > "$dir/notified"
+	fi
+	echo "🐷$icons"
+else
+	rm -f "$dir/report" "$dir/notified"
+fi
