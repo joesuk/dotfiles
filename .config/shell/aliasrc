@@ -65,6 +65,7 @@ alias \
 alias \
 	lf="lfub" \
 	magit="nvim -c MagitOnly" \
+	cheat="$EDITOR ${XDG_CONFIG_HOME:-$HOME/.config}/cheatsheet.txt" \
 	ref="shortcuts >/dev/null; source ${XDG_CONFIG_HOME:-$HOME/.config}/shell/shortcutrc ; source ${XDG_CONFIG_HOME:-$HOME/.config}/shell/zshnameddirrc" \
 	weath="less -S ${XDG_CACHE_HOME:-$HOME/.cache}/weatherreport" \
 
@@ -107,5 +108,19 @@ alias pomosync="pomo-sync"
 # fall back to the QStandardPaths default, ~/Documents/icloud-notes.
 alias \
 	icsync="icloud-notes --vault $HOME/dox/icloud-notes sync" \
+	icloudsync="icloud-notes --vault $HOME/dox/icloud-notes sync" \
 	icsyncn="icloud-notes --vault $HOME/dox/icloud-notes push --dry-run" \
 	icnotes="icloud-notes --vault $HOME/dox/icloud-notes"
+
+# korean anki -- TSVs in ~/dox/korean/vocab are the source of truth, anki is a
+# render target. the scripts are symlinks into ~/.local/bin, so they work from
+# anywhere. anki's GUI must be closed: two writers on one collection means a
+# full upload-or-download and one side's work is lost.
+alias \
+	ankipush="anki-push" \
+	ankisync="anki-sync" \
+	ankisyncn="anki-sync --dry-run" \
+	ankidump="anki-dump" \
+	ankiconfig="anki-config" \
+	ankiup="anki-sync && anki-push" \
+	headphones="bt-headphones"

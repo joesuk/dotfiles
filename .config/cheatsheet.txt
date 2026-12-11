@@ -19,7 +19,6 @@ Mod+F                Floating
 Mod+Y                Dwindle
 Mod+i                Centered master
 Mod+I                Centered floating master
-Mod+Ctrl+h/l         Centered master: shift side balance
 
 [Programs]
 Mod+R                htop
@@ -27,6 +26,36 @@ Mod+E                abook
 Mod+m                ncmpcpp
 Mod+W                nmtui (wifi)
 Mod+Shift+Enter      Dropdown terminal
+
+[Terminal]
+Select text          Copies to clipboard
+Shift+drag           Select across panes (st selection)
+Shift+Enter          Newline in Claude Code / Codex
+Alt+k/j              Scroll history line up/down
+Alt+u/d              Scroll history half page
+Shift+PgUp/PgDn      Scroll history a page
+Alt+c / Alt+v        Copy / paste
+
+[tmux: Ctrl+b then]
+|/%               Split side by side
+-/"               Split top/bottom
+h/j/k/l              Move to pane left/down/up/right
+H/J/K/L              Resize pane (repeatable)
+z                    Zoom pane (toggle fullscreen)
+x                    Close pane
+Space                Cycle pane layouts
+{ / }                Swap pane with previous/next
+!                    Break pane into its own window
+c                    New window
+1-9                  Go to window N
+n / p                Next / previous window
+,                    Rename window
+&                    Close window
+w                    Pick window/session from a list
+[                    Copy mode (v select, y copy, q quit)
+D                    Keep session running, close window
+s                    Switch to a kept session
+r                    Reload tmux.conf
 
 [System]
 Mod+F3               Select display
@@ -51,9 +80,3 @@ Mod+>                Toggle playlist looping
 Mod+[ / Mod+]        Back / forward 10s (Shift: 1 min)
 Mod+- / Mod++        Volume down / up (Shift: bigger step)
 Mod+M                Mute
-
-[Recording]
-PrintScreen          Screenshot
-Shift+PrintScreen    Screenshot an area
-Mod+PrintScreen      Recording menu
-Mod+ScrollLock       Toggle screenkey
