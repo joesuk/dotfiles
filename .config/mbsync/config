@@ -6,7 +6,7 @@ Port 993
 User ybjosuk@gmail.com
 PassCmd "pass ybjosuk@gmail.com"
 AuthMechs LOGIN
-SSLType IMAPS
+TLSType IMAPS
 CertificateFile /etc/ssl/certs/ca-certificates.crt
 
 MaildirStore ybjosuk@gmail.com-local
@@ -32,7 +32,7 @@ Port 993
 User js5338@columbia.edu
 PassCmd "pass js5338@columbia.edu"
 AuthMechs LOGIN
-SSLType IMAPS
+TLSType IMAPS
 CertificateFile /etc/ssl/certs/ca-certificates.crt
 
 MaildirStore js5338@columbia.edu-local
