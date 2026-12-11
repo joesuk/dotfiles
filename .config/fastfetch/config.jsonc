@@ -1,0 +1,57 @@
+// Artix 95 — System Properties, as rendered by a 486 that never shut down
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "type": "file",
+    "source": "~/.config/fastfetch/win95.txt",
+    "color": {
+      "1": "91",          // red pane
+      "2": "92",          // green pane
+      "3": "94",          // blue pane
+      "4": "93",          // yellow pane
+      "5": "90",          // motion streaks
+      "6": "1;97",        // ARTIX
+      "7": "1;96"         // 95
+    },
+    "padding": { "top": 2, "left": 1, "right": 4 }
+  },
+  "display": {
+    "separator": "  ",
+    "color": { "keys": "96", "title": "1;97", "output": "97" },
+    "key": { "width": 24 }
+  },
+  "modules": [
+    { "type": "custom", "format": "\u001b[1;97;44m ▣ System Properties                       \u001b[0;30;47m _ \u001b[0;30;47m□\u001b[0;97;41m × \u001b[0m" },
+    { "type": "title", "format": "C:\\USERS\\{user-name}> \u001b[90m(on {host-name})" },
+    "break",
+
+    { "type": "os",       "key": "Operating System" },
+    { "type": "kernel",   "key": "Kernel (not NT)" },
+    { "type": "uptime",   "key": "Uptime w/o BSOD" },
+    { "type": "command",  "key": "Init",
+      "text": "echo \"OpenRC, $(rc-status -C -a 2>/dev/null | grep -c started) services · systemd units: 0\"" },
+    "break",
+
+    { "type": "packages", "key": "Add/Remove Programs" },
+    { "type": "command",  "key": "...chosen by hand",
+      "text": "echo \"$(pacman -Qe | wc -l) (the rest is load-bearing)\"" },
+    { "type": "wm",       "key": "Explorer.exe" },
+    { "type": "terminal", "key": "MS-DOS Prompt" },
+    { "type": "shell",    "key": "COMMAND.COM" },
+    "break",
+
+    { "type": "cpu",      "key": "Processor" },
+    { "type": "gpu",      "key": "Display Adapter" },
+    { "type": "memory",   "key": "RAM (640K is enough)" },
+    { "type": "disk",     "key": "My Computer (C:)", "folders": "/" },
+    { "type": "battery",  "key": "Power Management" },
+    { "type": "localip",  "key": "Network Neighborhood", "showIpv6": false },
+    { "type": "command",  "key": "Recycle Bin",
+      "text": "n=$(ls -A ~/.local/share/Trash/files 2>/dev/null | wc -l); [ \"$n\" -eq 0 ] && echo 'empty (suspiciously clean)' || echo \"$n items, $(du -sh ~/.local/share/Trash 2>/dev/null | cut -f1)\"" },
+    "break",
+
+    { "type": "colors", "symbol": "block", "paddingLeft": 0 },
+    "break",
+    { "type": "custom", "format": "\u001b[38;5;214mIt is now safe to turn off your computer.\u001b[0m" }
+  ]
+}
