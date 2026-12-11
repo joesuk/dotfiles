@@ -53,6 +53,10 @@ let g:bullets_outline_levels = ['ROM', 'ABC', 'num', 'abc', 'rom', 'std-', 'std*
 " latex
 let g:tex_flavor='latex'
 let g:vimtex_view_method='zathura'
+if has('mac')
+	" macOS has no X11/xdotool, which the plain 'zathura' method needs
+	let g:vimtex_view_method='zathura_simple'
+endif
 let g:vimtex_quickfix_mode=0
 " let g:Tex_CompileRule_pdf='pdflatex --output-directory=/tmp -aux-directory=/tmp -interaction=nonstopmode $*'
 let g:Tex_CompileRule_pdf='pdflatex -interaction=nonstopmode $*'
@@ -68,7 +72,8 @@ else
 	" source ~/.config/nvim/colors/dark_purple.vim (causes problems)
 	let g:lightline = {
 	"\ 'colorscheme': 'Tomorrow_Night_Blue',
-	\ 'colorscheme': 'lightline_pink',
+	"\ 'colorscheme': 'lightline_pink',
+	\ 'colorscheme': 'chicago95',
 	\ 'mode_map': {
 	\ 'n' : '普通的',
 	\ 'i' : '插入',
@@ -125,6 +130,34 @@ else
 	let s:p.normal.error = [ [ s:base023, s:red ] ]
 	let s:p.normal.warning = [ [ s:base023, s:yellow ] ]
 	let g:lightline#colorscheme#lightline_pink#palette = lightline#colorscheme#fill(s:p)
+
+	" lightline chicago95: Win95 title-bar/taskbar look, palette from joesuk.github.io
+	let s:white  = '#ffffff'
+	let s:black  = '#000000'
+	let s:silver = '#c0c0c0'
+	let s:gray   = '#808080'
+	let s:navy   = '#000080'
+	let s:teal   = '#008080'
+	let s:purple = '#800080'
+	let s:maroon = '#800000'
+	let s:yellow = '#ffff00'
+	let s:c = {'normal': {}, 'inactive': {}, 'insert': {}, 'replace': {}, 'visual': {}, 'tabline': {}}
+	let s:c.normal.left    = [ [ s:white, s:navy, 'bold' ], [ s:navy, s:silver ] ]
+	let s:c.normal.middle  = [ [ s:navy, s:silver ] ]
+	let s:c.normal.right   = [ [ s:white, s:navy ], [ s:navy, s:silver ] ]
+	let s:c.insert.left    = [ [ s:white, s:teal, 'bold' ], [ s:navy, s:silver ] ]
+	let s:c.visual.left    = [ [ s:white, s:purple, 'bold' ], [ s:navy, s:silver ] ]
+	let s:c.replace.left   = [ [ s:white, s:maroon, 'bold' ], [ s:navy, s:silver ] ]
+	let s:c.inactive.left  = [ [ s:silver, s:gray ], [ s:silver, s:gray ] ]
+	let s:c.inactive.middle = [ [ s:silver, s:gray ] ]
+	let s:c.inactive.right = [ [ s:silver, s:gray ], [ s:silver, s:gray ] ]
+	let s:c.tabline.left   = [ [ s:navy, s:silver ] ]
+	let s:c.tabline.tabsel = [ [ s:white, s:navy, 'bold' ] ]
+	let s:c.tabline.middle = [ [ s:navy, s:silver ] ]
+	let s:c.tabline.right  = [ [ s:white, s:navy ] ]
+	let s:c.normal.error   = [ [ s:white, s:maroon ] ]
+	let s:c.normal.warning = [ [ s:navy, s:yellow ] ]
+	let g:lightline#colorscheme#chicago95#palette = lightline#colorscheme#fill(s:c)
 endif
 
 " lightline colors
@@ -183,6 +216,7 @@ augroup MarkdownConceal
 augroup END
 
 set title
+set guifont=Geist\ Mono:h14 " only used by GUI frontends; terminal nvim inherits st's font
 "set go=a "gui options=a, needed for visual mode copy/paste to other apps
 set mouse=a " mouse enabled
 set hlsearch
