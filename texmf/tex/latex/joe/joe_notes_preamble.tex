@@ -6,6 +6,10 @@
 \usepackage{graphicx}
 \usepackage[right=0.5cm,left=0.5cm,top=1.5cm,bottom=2cm]{geometry}
 \usepackage[svgnames,dvipsnames]{xcolor}
+% palette shared with joesuk.github.io (static/css/site.css)
+\definecolor{sitenavy}{HTML}{000080}  % titles and links
+\definecolor{siteteal}{HTML}{008080}  % hover / active accent
+\definecolor{sitegreen}{HTML}{C0DCC0} % menu box fill
 \usepackage{mathrsfs,amsmath,bm}
 \usepackage{amssymb}
 \usepackage{titlesec}
@@ -24,9 +28,23 @@
 %\usepackage{nameref}
 \usepackage{ stmaryrd }
 %\usepackage{tgbonum}
-\usepackage[sfdefault]{noto}
-%\usepackage[sfdefault]{roboto}
-\usepackage[T1]{fontenc}
+\usepackage{iftex}
+\ifpdftex
+  % pdflatex fallback: Geist has no Type1 version, so keep Noto Sans here.
+  \usepackage[sfdefault]{noto}
+  %\usepackage[sfdefault]{roboto}
+  \usepackage[T1]{fontenc}
+\else
+  % xelatex / lualatex: Golos Text, the joesuk.github.io font (system font, ~/.local/share/fonts/golos-text)
+  \usepackage{fontspec}
+  % name the faces explicitly: fontconfig otherwise hands fontspec Geist ExtraBold for \bfseries
+  % Golos Text has no italic, so slant the upright (as browsers do on the site)
+  \setsansfont{Golos Text Regular}[BoldFont={Golos Text Bold},ItalicFont={Golos Text Regular},ItalicFeatures={FakeSlant=0.2},BoldItalicFont={Golos Text Bold},BoldItalicFeatures={FakeSlant=0.2}]
+  % previous: Geist (~/.local/share/fonts/geist)
+  %\setsansfont{Geist}[BoldFont={Geist Bold},ItalicFont={Geist Italic},BoldItalicFont={Geist Bold Italic}]
+  \setmonofont{Geist Mono}[Scale=MatchLowercase,BoldFont={Geist Mono Bold},ItalicFont={Geist Mono Italic},BoldItalicFont={Geist Mono Bold Italic}]
+  \renewcommand{\familydefault}{\sfdefault}
+\fi
 \usepackage[shortlabels]{enumitem}
 \usepackage{outlines} % for clean nested bullet lists
 \usepackage{float} % for [H] option in figures
@@ -34,7 +52,7 @@
 
 
 \usepackage[english]{babel}
-\usepackage[utf8]{inputenc}
+\ifpdftex\usepackage[utf8]{inputenc}\fi
 \usepackage{fancyhdr}
 %\usepackage[obeyFinal,textsize=scriptsize,shadow]{todonotes}
 \usepackage{mathtools}
@@ -63,10 +81,10 @@
 
 
 % section formatting
-\titleformat{\section}[block]{\color{violet}\Large\bfseries}{\thesection}{1em}{}
-\titleformat{\subsection}[hang]{\color{violet}\large\bfseries}{\thesubsection}{1em}{}
+\titleformat{\section}[block]{\color{sitenavy}\Large\bfseries}{\thesection}{1em}{}
+\titleformat{\subsection}[hang]{\color{sitenavy}\large\bfseries}{\thesubsection}{1em}{}
 
-\titleformat{\subsubsection}[hang]{\color{violet}\large\bfseries}{\thesubsubsection}{1em}{}
+\titleformat{\subsubsection}[hang]{\color{sitenavy}\large\bfseries}{\thesubsubsection}{1em}{}
 
 %% theorems
 
@@ -142,18 +160,18 @@ attach boxed title to top left={xshift=0.5cm,yshift=-2mm},
 	skipabove=12pt,
 	innerbottommargin=9pt,
 	skipbelow=2pt,
-	linecolor=RedViolet,
-	backgroundcolor=WildStrawberry!20,
+	linecolor=sitenavy,
+	backgroundcolor=sitegreen!45,
 }
 \declaretheoremstyle[
-	headfont=\sffamily\bfseries\color{RoyalPurple},
+	headfont=\sffamily\bfseries\color{sitenavy},
 	mdframed={style=mdbluebox},
 	spaceabove=7pt,
 	headpunct={\hspace{0.5em}},
 	headformat={
     \raisebox{0pt}[0pt][0pt]{%
-      \colorbox{RoyalPurple!15}{%
-        \strut\textcolor{RoyalPurple}{\NAME~\NUMBER}%
+      \colorbox{sitenavy!12}{%
+        \strut\textcolor{sitenavy}{\NAME~\NUMBER}%
       }%
     }%
     \NOTE
@@ -170,18 +188,18 @@ attach boxed title to top left={xshift=0.5cm,yshift=-2mm},
 	frametitlefont=\bfseries,
 	innertopmargin=4pt,
 	innerbottommargin=8pt,
-	linecolor=PineGreen,
-	backgroundcolor=SeaGreen!10,
+	linecolor=siteteal,
+	backgroundcolor=siteteal!6,
 }
 \declaretheoremstyle[
-	headfont=\bfseries\color{PineGreen},
+	headfont=\bfseries\color{siteteal},
 	mdframed={style=pinegreenbox},
 	spaceabove=7pt,
 	headpunct={\hspace{0.5em}},
 		headformat={
     \raisebox{0pt}[0pt][0pt]{%
-      \colorbox{RoyalPurple!15}{%
-        \strut\textcolor{RoyalPurple}{\NAME~\NUMBER}%
+      \colorbox{sitenavy!12}{%
+        \strut\textcolor{sitenavy}{\NAME~\NUMBER}%
       }%
     }%
     \NOTE
@@ -195,8 +213,8 @@ attach boxed title to top left={xshift=0.5cm,yshift=-2mm},
 	headpunct={\hspace{0.5em}},
 	headformat={
     \raisebox{0pt}[0pt][0pt]{%
-      \colorbox{RoyalPurple!15}{%
-        \strut\textcolor{RoyalPurple}{\NAME~\NUMBER}%
+      \colorbox{sitenavy!12}{%
+        \strut\textcolor{sitenavy}{\NAME~\NUMBER}%
       }%
     }%
     \NOTE
@@ -204,15 +222,15 @@ attach boxed title to top left={xshift=0.5cm,yshift=-2mm},
 	postheadspace={0pt},
 ]{thmanswerbox}
 \declaretheoremstyle[
-	headfont=\bfseries\color{RoyalPurple},
+	headfont=\bfseries\color{sitenavy},
 	mdframed={style=mdassumptionbox},
 	spaceabove=7pt,
 	spacebelow=1pt,
 	headpunct={\hspace{0.5em}},
 	headformat={
     \raisebox{0pt}[0pt][0pt]{%
-      \colorbox{RoyalPurple!15}{%
-        \strut\textcolor{RoyalPurple}{\NAME~\NUMBER}%
+      \colorbox{sitenavy!12}{%
+        \strut\textcolor{sitenavy}{\NAME~\NUMBER}%
       }%
     }%
     \NOTE
@@ -278,7 +296,7 @@ attach boxed title to top left={xshift=0.5cm,yshift=-2mm},
 	topline=false,
 	bottomline=false,
 	linecolor=black,
-	backgroundcolor=RedViolet!5!gray!5,
+	backgroundcolor=gray!6,
 }
 \mdfdefinestyle{mdquestionbox}{%
 	rightline=false,
@@ -294,8 +312,8 @@ attach boxed title to top left={xshift=0.5cm,yshift=-2mm},
 	innertopmargin=8pt,
 	innerbottommargin=8pt,
 	nobreak=true,
-	linecolor=WildStrawberry,
-	backgroundcolor=WildStrawberry!10,
+	linecolor=siteteal,
+	backgroundcolor=siteteal!8,
 }
 \declaretheoremstyle[
 	headfont=\bfseries\large,
@@ -507,11 +525,11 @@ attach boxed title to top left={xshift=0.5cm,yshift=-2mm},
     %hyperindex=true,
     colorlinks=true,
     breaklinks=true,
-	citecolor=Mulberry,
+	citecolor=siteteal,
 	filecolor=black,
-	linkcolor=azure,
-	urlcolor=PineGreen,
-	linkbordercolor=blue
+	linkcolor=sitenavy,
+	urlcolor=siteteal,
+	linkbordercolor=sitenavy
 }
 
 
@@ -523,8 +541,8 @@ attach boxed title to top left={xshift=0.5cm,yshift=-2mm},
 \makeatletter
 \def\@maketitle{%
   \begin{center}%
-  { \begin{tcolorbox}[colframe=caribbeangreen,colback=caribbeangreen!10]
-		  \LARGE\bf\centering\@title \color{charcoal}
+  { \begin{tcolorbox}[colframe=sitegreen,colback=sitegreen,coltext=sitenavy]
+		  \LARGE\bf\centering\@title
 \end{tcolorbox}
 }%
   \end{center}%
@@ -536,8 +554,8 @@ attach boxed title to top left={xshift=0.5cm,yshift=-2mm},
 \newtcolorbox{recentchanges}[1][]{%
   enhanced,
   breakable,
-  colback=cyan!8,              % aquamarine-ish fill
-  colframe=Aquamarine,      % darker aquamarine border
+  colback=sitegreen!35,         % light site green fill
+  colframe=siteteal,        % site teal border
   coltitle=black,
   fonttitle=\bfseries\color{White},
   title={Joe Update Log},

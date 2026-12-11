@@ -49,9 +49,11 @@ To type capital letters, hold down the \f(CWShift\fP key\(emthat might sound lik
 .ITEM
 \f(CWMod+j/k\fP \(en Cycle thru windows by their stack order
 .ITEM
+\f(CWMod+J/K\fP \(en Move the selected window down/up the stack
+.ITEM
 \f(CWMod+Space\fP \(en Make selected window the master (or switch master with 2nd)
 .ITEM
-\f(CWMod+h/l\fP \(en Change width of master window
+\f(CWMod+h/l\fP \(en Change width of master window (in columns mode, width of the focused column)
 .ITEM
 \f(CWMod+z/x\fP \(en Increase/decrease gaps (may also hold \f(CWMod\fP and scroll mouse)
 .ITEM
@@ -63,6 +65,8 @@ To type capital letters, hold down the \f(CWShift\fP key\(emthat might sound lik
 .ITEM
 \f(CWMod+s\fP \(en Make/unmake a window "sticky" (follows you from tag to tag)
 .ITEM
+\f(CWMod+"\fP \(en Toggle smart gaps (no gaps when only one window is open)
+.ITEM
 \f(CWMod+b\fP \(en Toggle statusbar (may also middle click on desktop)
 .ITEM
 \f(CWMod+v\fP \(en Jump to master window
@@ -70,6 +74,9 @@ To type capital letters, hold down the \f(CWShift\fP key\(emthat might sound lik
 \f(CWCtrl+;\fP \(en see clipboard history
 .LIST OFF
 .HEADING 2 "Window layouts"
+.PP
+Layouts are remembered per tag: the layout, master width and master count you set on tag 2 stay on tag 2, and a fresh tag starts in tiling mode.
+\f(CWMod+0\fP (all tags at once) has its own separate slot.
 .LI
 .ITEM
 \f(CWMod+t\fP \(en Tiling mode (active by default)
@@ -84,7 +91,7 @@ To type capital letters, hold down the \f(CWShift\fP key\(emthat might sound lik
 .ITEM
 \f(CWMod+Y\fP \(en Dwindle mode (similar to Fibonacci)
 .ITEM
-\f(CWMod+u\fP \(en Master on left, other windows in monocle mode
+\f(CWMod+u\fP \(en Deck mode: master window fixed on the right, all other windows stacked on top of each other on the left (\f(CWMod+j/k\fP flips between them; \f(CWMod+Space\fP picks which window is the fixed one). Good for e.g. a PDF on the right and vim/terminal toggling on the left.
 .ITEM
 \f(CWMod+U\fP \(en Monocle mode (all windows fullscreen and cycle through)
 .ITEM
@@ -92,7 +99,9 @@ To type capital letters, hold down the \f(CWShift\fP key\(emthat might sound lik
 .ITEM
 \f(CWMod+I\fP \(en Center and float the master window
 .ITEM
-\f(CWMod+o/O\fP \(en Increase/decrease the number of master windows
+\f(CWMod+Ctrl+h/l\fP \(en In centered master mode, shift the width balance between the left and right side stacks
+.ITEM
+\f(CWMod+o\fP \(en Columns mode (all windows side by side at full height, no master; \f(CWMod+h/l\fP widens the focused column, \f(CWMod+O\fP resets it)
 .ITEM
 \f(CWMod+left/rightclick\fP \(en move/resize window.
 .ITEM
@@ -125,7 +134,7 @@ To type capital letters, hold down the \f(CWShift\fP key\(emthat might sound lik
 .ITEM
 \f(CWMod+'\fP \(en Show/hide dropdown calculator
 .ITEM
-\f(CWMod+D\fP \(en passmenu (password manager)
+\f(CWMod+D\fP \(en rofi-locate (fuzzy-find any file under \f(CW~\fP and open it)
 .LIST OFF
 .HEADING 2 "Tags/Workspaces"
 .PP
@@ -142,6 +151,10 @@ There are nine tags, active tags are highlighted in the top left.
 .ITEM
 \f(CWMod+;\fP \(en Go to right tag (hold shift to send window there)
 .ITEM
+\f(CWMod+PageUp/PageDown\fP \(en Same as \f(CWMod+g\fP / \f(CWMod+;\fP
+.ITEM
+\f(CWMod+0\fP \(en View all tags at once (hold shift to put window on all tags)
+.ITEM
 \f(CWMod+Left/Right\fP \(en Go to another display
 .ITEM
 \f(CWMod+Shift+Left/+Right\fP \(en Move window to another display
@@ -157,7 +170,13 @@ There are nine tags, active tags are highlighted in the top left.
 .ITEM
 \f(CWMod+F3\fP \(en Select screen/display to use
 .ITEM
+\f(CWMod+Shift+F3\fP \(en Take a screenshot (same as \f(CWPrintScreen\fP)
+.ITEM
 \f(CWMod+F4\fP \(en pulsemixer (audio control)
+.ITEM
+\f(CWMod+F5\fP \(en Toggle X colorscheme (\f(CWtogglexcolors\fP)
+.ITEM
+\f(CWMod+Shift+F5\fP \(en Toggle redshift (warm screen tint)
 .ITEM
 \f(CWMod+F6\fP \(en Transmission torrent client (not installed by default)
 .ITEM
@@ -167,15 +186,23 @@ There are nine tags, active tags are highlighted in the top left.
 .ITEM
 \f(CWMod+F9\fP \(en Mount a USB drive/hard drive or Android
 .ITEM
-\f(CWMod+F10\fP \(en Unmount a non-essential drive or Android
+\f(CWMod+Shift+F9\fP \(en Unmount a non-essential drive or Android
+.ITEM
+\f(CWMod+F10\fP \(en \f(CWgitpull\fP: pull the wiki, CU, res and journal repos
+.ITEM
+\f(CWMod+Shift+F10\fP \(en \f(CWgitpush\fP: commit and push the wiki, CU, res and journal repos
 .ITEM
 \f(CWMod+F11\fP \(en View webcam
 .ITEM
-\f(CWMod+F12\fP \(en Rerun kayboard mapping scripts if new keyboard is attached
+\f(CWMod+Shift+F11\fP \(en Reset ConnMan (toggle offline mode on/off and rescan wifi)
+.ITEM
+\f(CWMod+F12\fP \(en Rerun keyboard mapping scripts if new keyboard is attached
+.ITEM
+\f(CWMod+Shift+F12\fP \(en Toggle the plugged-in external monitor on/off (\f(CWmonitor_toggle.sh\fP, auto-detects the output, places it right of the laptop panel)
 .ITEM
 \f(CWMod+`\fP \(en Select an emoji to copy to clipboard
 .ITEM
-\f(CWMod+Insert\fP \(en Show contents of clipboard/primary selection
+\f(CWMod+Insert\fP \(en Pick a snippet from dmenu and type it out (snippets live in \f(CW~/.local/share/larbs/snippets\fP)
 .LIST OFF
 .HEADING 2 "Audio"
 .PP
@@ -194,7 +221,7 @@ I use ncmpcpp as a music player, which is a front end for mpd.
 .ITEM
 \f(CWMod+p\fP \(en Toggle pause
 .ITEM
-\f(CWMod+p\fP \(en Force pause music player daemon and all mpv videos
+\f(CWMod+P\fP \(en Force pause music player daemon and all mpv videos
 .ITEM
 \f(CWMod+M\fP \(en Mute all audio
 .ITEM
@@ -221,9 +248,7 @@ previous recordings as their names are based on their exact times.
 .ITEM
 \f(CWMod+PrintScreen\fP \(en Opens dmenu menu to select kind of audio/video recording
 .ITEM
-\f(CWMod+Delete\fP \(en Kills any recording started in the above way.
-.ITEM
-\f(CWMod+Shift+c\fP \(en Toggles a webcam in the bottom right for screencasting.
+\f(CWMod+Delete\fP (or \f(CWMod+Shift+PrintScreen\fP) \(en Kills any recording started in the above way.
 .ITEM
 \f(CWMod+ScrollLock\fP \(en Toggle screenkey (if installed) to show keypresses
 .LIST OFF
@@ -232,6 +257,9 @@ previous recordings as their names are based on their exact times.
 I've mapped those extra buttons that some keyboards have (play and pause
 buttons, screen brightness, email, web browsing buttons, etc.) to what you
 would expect.
+.PP
+The brightness keys run the \f(CWbrightness\fP script (in \f(CW~/.local/bin/statusbar\fP), which steps along a fixed ladder:
+5% steps above 5%, then finer steps (5, 2.5, 1, 0.5, 0.1) so the dimmest levels are still reachable.
 .HEADING 2 "Arch"
 .LI
 .ITEM
@@ -538,7 +566,7 @@ You'll have to restart the program to see its effects obviously.
 .ITEM
 \f(CWCtrl+Alt+= and then r\fP \(en Insert row above in google sheets.
 .ITEM
-\(CWCtrl+Alt+- and then r\fP \(en Delete current row.
+\f(CWCtrl+Alt+- and then r\fP \(en Delete current row.
 .LIST OFF
 .HEADING 1 "Frequently Asked Questions (FAQs)"
 .HEADING 2 "My keyboard isn't working as expected!"
