@@ -36,5 +36,7 @@ bus="${DBUS_SESSION_BUS_ADDRESS#unix:path=}"
 [ -d "/run/user/$(id -u)" ] && ln -sf "${bus%%,*}" "/run/user/$(id -u)/bus"
 mailsync-loop &
 photosync-loop &
+# wiki/journal/finances/korea_travel -> phone (Möbius Sync); sends on phonesync (gitpush)
+syncthing serve --no-browser --logfile=/tmp/syncthing.log >/dev/null 2>&1 &
 fcitx5 -d > /tmp/fcitx5.log 2>&1
 ssh-agent dwm > /tmp/dwm.log 2>&1

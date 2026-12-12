@@ -1,0 +1,14 @@
+#!/bin/sh
+# Send changes in all Syncthing folders to the phone (Möbius Sync):
+# wiki, journal, korea_travel, finances. Their watchers and periodic rescans
+# are off, so the laptop only sends when this runs (gitpush, mod+shift+F10).
+# Phone edits still arrive live.
+key=$(syncthing cli config gui apikey get 2>/dev/null) || {
+	echo "syncthing not running"; exit 1; }
+ok= bad=
+for f in $(syncthing cli config folders list); do
+	if curl -sf -X POST -H "X-API-Key: $key" \
+		"http://127.0.0.1:8384/rest/db/scan?folder=$f" >/dev/null
+	then ok="$ok $f"; else bad="$bad $f"; fi
+done
+echo "sent:${ok:- none}${bad:+ / failed:$bad}"
