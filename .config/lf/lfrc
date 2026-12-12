@@ -168,7 +168,9 @@ cmd autoratios &{{
 	[ "$mid" -lt 12 ] && mid=12
 	[ "$mid" -gt "$max" ] && mid=$max
 	new="$left:$mid:$((tot - left - mid))"
-	[ "$new" = "$lf_ratios" ] || lf -remote "send $id set ratios $new"
+	# lf keeps the old preview after a ratios change, so an ueberzug image would
+	# stay at the old x and cover the middle column; reload re-runs the previewer.
+	[ "$new" = "$lf_ratios" ] || lf -remote "send $id :set ratios $new; reload"
 }}
 cmd on-cd autoratios
 cmd on-redraw autoratios
