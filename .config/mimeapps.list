@@ -22,7 +22,6 @@ x-scheme-handler/signalcaptcha=signal.desktop
 x-scheme-handler/claude-cli=claude-code-url-handler.desktop
 
 [Added Associations]
-application/x-compressed-tar=brave-browser.desktop;
 image/jpeg=nsxiv.desktop;viewnior.desktop;sxiv.desktop;
 image/png=sxiv.desktop;
 image/heif=nsxiv.desktop;
