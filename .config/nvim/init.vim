@@ -93,7 +93,16 @@ else
 	\    'right':[[ 'filetype', 'percent', 'lineinfo' ], [ 'cocstatus' ]]
 	\   },
 	\}
+	" Wiki viewer extras: rendered tables + inline images. Only loaded inside
+	" kitty (the `vw` command); declared with {'on': []} elsewhere so st
+	" nvim stays unchanged and :PlugClean in st won't delete them.
+	let g:wiki_kitty = !empty($KITTY_WINDOW_ID)
+	Plug 'MeanderingProgrammer/render-markdown.nvim', g:wiki_kitty ? {} : {'on': []}
+	Plug '3rd/image.nvim', g:wiki_kitty ? {} : {'on': []}
 	call plug#end()
+	if g:wiki_kitty
+		lua pcall(require, 'wikiview')
+	endif
 
 	" lightline colors
 	let s:base3 = '#ffffff'

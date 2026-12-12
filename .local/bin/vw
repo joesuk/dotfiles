@@ -1,0 +1,8 @@
+#!/bin/sh
+# Open vimwiki in kitty (images, aligned tables, inline Korean IME).
+# GLFW_IM_MODULE=ibus: kitty talks to fcitx5 through its ibus frontend.
+# Detached + silenced: kitty warns about missing libsystemd on Artix (harmless)
+# and the calling terminal stays free.
+unset TMUX TMUX_PANE
+GLFW_IM_MODULE=ibus setsid -f kitty --class wiki --title wiki \
+	nvim -c VimwikiIndex "$@" >/dev/null 2>&1
