@@ -120,7 +120,7 @@ Layouts are remembered per tag: the layout, master width and master count you se
 .ITEM
 \f(CWMod+m\fP \(en ncmpcpp (music player)
 .ITEM
-\f(CWMod+w\fP \(en Web browser (Brave by default)
+\f(CWMod+w\fP \(en Web browser (Firefox)
 .ITEM
 \f(CWMod+W\fP \(en nmtui (for connecting to wireless internet)
 .ITEM
@@ -518,7 +518,7 @@ You'll have to restart the program to see its effects obviously.
 .ITEM
 \f(CWpdfunite in1.pdf in2.pdf in3.pdf .... out.pdf\fP \(en merge pdfs
 .ITEM
-\f(CWpdftk input.pdf cat 1-4 output output.pdf\fP \(en crop first 4 pages of pdf
+\f(CWqpdf input.pdf --pages . 1-4 -- output.pdf\fP \(en keep only pages 1\(en4 of a pdf
 .ITEM
 \f(CWdf -H\fP \(en see remaining space.
 .ITEM
