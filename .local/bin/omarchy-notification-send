@@ -1,0 +1,33 @@
+#!/bin/sh
+# Stand-in for Omarchy's notifier, which icloud-sessiond (icloud-for-omarchy)
+# calls to warn that the iCloud sign-in expires soon or has ended:
+#
+#   omarchy-notification-send --app-name NAME -g GLYPH -u URGENCY \
+#       HEADLINE BODY --exec CMD...
+#
+# Shown through dunst; clicking the notification runs CMD (for iCloud,
+# `icloud auth sign-in --no-wait`, which opens Apple's sign-in page).
+
+app="" urgency="normal" headline="" body=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--app-name) app="$2"; shift 2 ;;
+	-g) shift 2 ;;
+	-u) urgency="$2"; shift 2 ;;
+	--exec) shift; break ;;
+	*)
+		if [ -z "$headline" ]; then headline="$1"; else body="$1"; fi
+		shift ;;
+	esac
+done
+
+if [ $# -eq 0 ]; then
+	exec notify-send -a "${app:-notify}" -u "$urgency" "$headline" "$body"
+fi
+
+# Wait for the click in the background, so the caller is not held up.
+(
+	action=$(dunstify -a "${app:-notify}" -u "$urgency" \
+		-A "default,Open" "$headline" "$body")
+	[ "$action" = "default" ] && exec "$@"
+) >/dev/null 2>&1 &

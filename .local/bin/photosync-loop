@@ -1,0 +1,18 @@
+#!/bin/sh
+# Run icphotos-sync every PHOTOSYNC_INTERVAL seconds (default 1 hour) for as
+# long as the X session lives. Started from xinitrc, like mailsync-loop, after
+# the session bus is up so notifications reach dunst. Each run also wakes
+# icloud-sessiond, which is what gives it the chance to renew the iCloud
+# sign-in before it expires.
+
+interval="${PHOTOSYNC_INTERVAL:-3600}"
+
+# one loop per session
+pidof -x -o $$ -o %PPID photosync-loop >/dev/null && exit 0
+
+# let the network come up first
+sleep 120
+while :; do
+	icphotos-sync -q >/dev/null 2>&1
+	sleep "$interval"
+done

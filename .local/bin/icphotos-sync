@@ -1,0 +1,54 @@
+#!/bin/sh
+# Pull new iCloud Photos originals down to the library folder (set once with
+# `icloud photos config --library-dir`), filed as <year>/<month>/. ONE WAY,
+# additive: nothing here is ever deleted or uploaded.
+#
+#   icphotos-sync        sync the catalog, then download what is missing
+#   icphotos-sync -q     the same, quietly (for photosync-loop)
+#
+# The sign-in is icloud-sessiond's, shared with Notes; with a password stored
+# (`icloud auth password add`) it renews itself. When it has ended anyway,
+# this says so through dunst; clicking opens Apple's sign-in page.
+
+quiet=""
+[ "$1" = "-q" ] && quiet=1
+
+say() { [ -n "$quiet" ] || notify-send -a icphotos "iCloud Photos" "$1"; }
+
+# one run at a time
+lock="${XDG_RUNTIME_DIR:-/tmp}/icphotos-sync.lock"
+exec 9>"$lock"
+flock -n 9 || { say "A sync is already running."; exit 0; }
+
+log="${XDG_STATE_HOME:-$HOME/.local/state}/icphotos-sync.log"
+mkdir -p "$(dirname "$log")"
+
+if ! icloud auth status --quiet 2>/dev/null | grep -Eq '"signed_in": *true'; then
+	action=$(dunstify -a icphotos -u critical -A "default,Sign in" \
+		"iCloud Photos" "Signed out of iCloud. Click to sign in.")
+	[ "$action" = "default" ] && icloud auth sign-in --no-wait >/dev/null 2>&1
+	exit 1
+fi
+
+say "Syncing..."
+out=$(mktemp)
+{
+	echo "== $(date '+%F %T')"
+	icloud photos sync --styled &&
+		icloud photos export --all --styled
+} >"$out" 2>&1
+status=$?
+cat "$out" >>"$log"
+
+# export --styled prints each saved file's path on a line of its own
+new=$(grep -c '^/' "$out")
+rm -f "$out"
+if [ "$status" -eq 0 ]; then
+	[ "$new" -gt 0 ] && quiet=""
+	[ "$new" -gt 0 ] && say "$new new photo(s) downloaded."
+	[ "$new" -eq 0 ] && say "Up to date."
+else
+	notify-send -a icphotos -u critical "iCloud Photos" \
+		"Sync failed: see $log"
+fi
+exit "$status"
