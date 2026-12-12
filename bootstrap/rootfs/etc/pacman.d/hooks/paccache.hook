@@ -1,0 +1,12 @@
+[Trigger]
+Operation = Upgrade
+Operation = Install
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Trimming package cache to the last 2 versions...
+When = PostTransaction
+Exec = /usr/bin/paccache -rk2
+Depends = pacman-contrib

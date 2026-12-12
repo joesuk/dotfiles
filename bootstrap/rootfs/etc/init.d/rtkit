@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+# description: RealtimeKit Daemon
+
+command=/usr/lib/rtkit-daemon
+command_args="--no-daemon"
+pidfile=/run/rtkit-daemon.pid
+command_background=yes
+start_stop_daemon_args="--make-pidfile"
+
+depend() {
+    need dbus
+    after pulseaudio pipewire
+}

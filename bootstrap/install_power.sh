@@ -2,7 +2,7 @@
 # Install system-side power settings for the Framework 13 (Artix/OpenRC).
 # Run as root:  sudo sh bootstrap/install_power.sh
 #
-# Installs TLP, copies bootstrap/rootfs/* onto /, starts TLP, and rebuilds
+# Installs TLP, copies the power files from bootstrap/rootfs onto /, starts TLP, and rebuilds
 # dwmblocks. The Wi-Fi driver options need a reboot (or module reload).
 
 set -e
@@ -13,9 +13,10 @@ rootfs="$(cd "$(dirname "$0")" && pwd)/rootfs"
 
 pacman -S --needed --noconfirm tlp tlp-openrc >/dev/null
 
-cp -rT "$rootfs" /
-chmod 644 /etc/modprobe.d/iwlwifi-power.conf /etc/tlp.d/10-framework.conf
-chmod 755 /etc/local.d/chargelimit.start
+# Only the power files; the rest of rootfs is a reference copy of /etc.
+install -Dm644 "$rootfs/etc/modprobe.d/iwlwifi-power.conf" /etc/modprobe.d/iwlwifi-power.conf
+install -Dm644 "$rootfs/etc/tlp.d/10-framework.conf" /etc/tlp.d/10-framework.conf
+install -Dm755 "$rootfs/etc/local.d/chargelimit.start" /etc/local.d/chargelimit.start
 rc-update add local default 2>/dev/null || true
 
 # Charge limit (LIMIT in local.d/chargelimit.start), now and at every boot. Needs fw-ectool-git from the AUR (yay -S fw-ectool-git).
