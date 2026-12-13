@@ -1,0 +1,7 @@
+" Plain vim (nvim is the main editor). Vim reads this file because there is
+" no ~/.vimrc; having a vimrc stops vim loading defaults.vim, so load it here.
+unlet! skip_defaults_vim
+source $VIMRUNTIME/defaults.vim
+
+" Keep viminfo out of ~.
+set viminfofile=~/.local/state/vim/viminfo

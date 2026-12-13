@@ -35,7 +35,6 @@ R/
 .config/fcitx/
 .ssh/*.pub
 .ssh/joesuk
-.texlive/
 .Xauthority
 .cache/
 .config/Thunar/
@@ -46,7 +45,7 @@ R/
 .config/xfce4/
 .config/zsh/.zcompdump
 .local/state/
-.gitconfig
+.config/git/config
 .Rhistory
 .abook/
 .bash_logout
@@ -72,22 +71,19 @@ R/
 .config/rstudio/
 .config/systemd/
 .config/transmission-daemon/
-.ipython/
+.config/ipython/
 .julia/
-.jupyter/
+.config/jupyter/
 .local/share/applications/mimeinfo.cache
 .local/share/applications/intent.cache
-.npm/
 .pki/
 .r/
 .screenlayout/
-.viminfo
 .mozilla/
 .msmtprc
-.python_history
 
 # credentials and secrets
-.aws/
+.config/aws/
 .netrc
 .ssh/a
 .ssh/nyu
@@ -142,8 +138,6 @@ visual-studio-code-bin/
 /settings
 /dwm-bundle.txt
 /glp1_*
-.yarnrc
-.themes/
 
 # misc app state
 .config/dolphinrc
