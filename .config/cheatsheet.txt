@@ -80,3 +80,5 @@ Mod+>                Toggle playlist looping
 Mod+[ / Mod+]        Back / forward 10s (Shift: 1 min)
 Mod+- / Mod++        Volume down / up (Shift: bigger step)
 Mod+M                Mute
+Mod+Shift+F4         Next audio output
+Mod+Ctrl+F4          Pick audio output

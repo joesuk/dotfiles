@@ -1,0 +1,40 @@
+#!/bin/sh
+
+# Switch the default audio output: with no argument, cycle to the next sink
+# (laptop -> bluetooth headphones -> ...); with -m, pick one from dmenu.
+# Playing streams follow the new default (wireplumber 0.5).
+
+tab="$(printf '\t')"
+
+# id <tab> node.name <tab> description, sorted by node.name so the cycle
+# order stays the same even though the numeric ids change every restart.
+sinks="$(pw-dump | jq -r '.[]
+	| select(.info.props."media.class"? == "Audio/Sink")
+	| [.id, .info.props."node.name",
+	   (.info.props."node.description" // .info.props."node.nick" // .info.props."node.name")]
+	| @tsv' | sort -t "$tab" -k2,2)"
+
+[ -z "$sinks" ] && { notify-send "🔇 No audio outputs found"; exit 1; }
+
+cur="$(wpctl inspect @DEFAULT_AUDIO_SINK@ 2>/dev/null |
+	sed -n 's/^[ *]*node\.name = "\(.*\)"$/\1/p' | head -n1)"
+
+if [ "$1" = "-m" ]; then
+	choice="$(printf '%s\n' "$sinks" | cut -f3 | dmenu -i -p "Audio output:")" || exit 1
+	line="$(printf '%s\n' "$sinks" | awk -F "$tab" -v d="$choice" '$3 == d' | head -n1)"
+else
+	# Line after the current default, wrapping to the first.
+	line="$(printf '%s\n' "$sinks" | awk -F "$tab" -v cur="$cur" '
+		NR == 1 { first = $0 }
+		found { print; exit }
+		$2 == cur { found = 1 }')"
+	[ -z "$line" ] && line="$(printf '%s\n' "$sinks" | head -n1)"
+fi
+
+[ -z "$line" ] && exit 1
+id="$(printf '%s' "$line" | cut -f1)"
+desc="$(printf '%s' "$line" | cut -f3)"
+
+wpctl set-default "$id" &&
+	notify-send -h string:x-canonical-private-synchronous:sinktoggle "🔊 $desc"
+pkill -RTMIN+10 dwmblocks
