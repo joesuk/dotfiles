@@ -95,8 +95,7 @@ R/
 .config/vpn/
 .config/pia-wg/
 .config/wandb/
-.config/gmailctl/credentials.json
-.config/gmailctl/token.json
+.config/gmailctl/
 
 # browser profiles and app state
 .config/chromium/
