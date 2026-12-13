@@ -1,7 +1,8 @@
 #!/bin/sh
-# Pull new iCloud Photos originals down to the library folder (set once with
-# `icloud photos config --library-dir`), filed as <year>/<month>/. ONE WAY,
-# additive: nothing here is ever deleted or uploaded.
+# Sync Apple Notes both ways (vault: $ICLOUD_NOTES_VAULT), then pull new
+# iCloud Photos originals down to the library folder (set once with
+# `icloud photos config --library-dir`), filed as <year>/<month>/. Photos are
+# ONE WAY, additive: no photo is ever deleted or uploaded.
 #
 #   icphotos-sync        sync the catalog, then download what is missing
 #   icphotos-sync -q     the same, quietly (for photosync-loop)
@@ -31,6 +32,15 @@ if ! icloud auth status --quiet 2>/dev/null | grep -Eq '"signed_in": *true'; the
 fi
 
 say "Syncing..."
+
+# Apple Notes too (two-way, into $ICLOUD_NOTES_VAULT). The tool refuses a
+# push that would delete most notes, and keeps both sides of a clash as
+# conflict blocks, so running it unattended is safe.
+if ! notes=$(icloud notes sync --styled 2>&1); then
+	notify-send -a icphotos -u critical "iCloud Notes" "Sync failed: see $log"
+fi
+printf '== %s notes\n%s\n' "$(date '+%F %T')" "$notes" >>"$log"
+
 out=$(mktemp)
 {
 	echo "== $(date '+%F %T')"
