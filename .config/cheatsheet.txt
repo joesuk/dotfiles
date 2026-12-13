@@ -70,6 +70,8 @@ Mod+Shift+F9         Unmount drive
 Mod+F11              Webcam
 Mod+`                Emoji picker
 Mod+Insert           Type a snippet
+Mod+Shift+Insert     Bookmark the clipboard
+Mod+Ctrl+Insert      Open a bookmark
 
 [Audio]
 Mod+p                Toggle pause

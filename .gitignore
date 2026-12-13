@@ -151,3 +151,4 @@ visual-studio-code-bin/
 .config/menus/
 .config/textext/
 .local/share/applications/claude-code-url-handler.desktop
+.local/share/larbs/snippets

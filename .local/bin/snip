@@ -1,0 +1,33 @@
+#!/bin/sh
+
+# Bookmarks/snippets kept in ~/.local/share/larbs/snippets, one per line:
+#   <url or text> # optional comment
+# Only the first word is used, so put the url/text first.
+#
+#   snip type   pick one with dmenu and type it into the focused window
+#   snip open   pick one and open it in $BROWSER
+#   snip add    add the clipboard (or the X selection) as a new entry
+
+file="${XDG_DATA_HOME:-$HOME/.local/share}/larbs/snippets"
+
+pick() {
+	[ -s "$file" ] || { notify-send "📑 No snippets yet" "Add one with Mod+Shift+Insert"; exit 1; }
+	grep -v '^[[:space:]]*\(#\|$\)' "$file" | dmenu -i -l 30 -p "$1" | cut -d' ' -f1
+}
+
+case "${1:-type}" in
+	type) s="$(pick "Type:")" && [ -n "$s" ] && xdotool type --delay 5 -- "$s" ;;
+	open) s="$(pick "Open:")" && [ -n "$s" ] && setsid -f "${BROWSER:-firefox}" "$s" >/dev/null 2>&1 ;;
+	add)
+		s="$(xclip -o -selection clipboard 2>/dev/null)"
+		[ -z "$s" ] && s="$(xclip -o 2>/dev/null)"
+		s="$(printf '%s' "$s" | head -n1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+		[ -z "$s" ] && { notify-send "📑 Nothing to bookmark" "Clipboard is empty"; exit 1; }
+		mkdir -p "$(dirname "$file")"
+		if cut -d' ' -f1 "$file" 2>/dev/null | grep -qxF -- "${s%% *}"; then
+			notify-send "📑 Already bookmarked" "$s"
+		else
+			printf '%s\n' "$s" >> "$file" && notify-send "📑 Bookmark added" "$s"
+		fi ;;
+	*) echo "usage: snip [type|open|add]" >&2; exit 1 ;;
+esac

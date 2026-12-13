@@ -203,6 +203,10 @@ There are nine tags, active tags are highlighted in the top left.
 \f(CWMod+`\fP \(en Select an emoji to copy to clipboard
 .ITEM
 \f(CWMod+Insert\fP \(en Pick a snippet from dmenu and type it out (snippets live in \f(CW~/.local/share/larbs/snippets\fP)
+.ITEM
+\f(CWMod+Shift+Insert\fP \(en Add the clipboard as a new snippet/bookmark
+.ITEM
+\f(CWMod+Ctrl+Insert\fP \(en Pick a bookmark from dmenu and open it in the browser
 .LIST OFF
 .HEADING 2 "Audio"
 .PP
