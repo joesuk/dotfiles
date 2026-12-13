@@ -87,6 +87,14 @@ bindkey -M vicmd '^[[P' vi-delete-char
 bindkey -M vicmd '^e' edit-command-line
 bindkey -M visual '^[[P' vi-delete
 
+# fzf: ctrl-r history search, ctrl-t file picker, alt-c cd into a subdir.
+# Sourced after `bindkey -v` so the binds land in the vi keymaps too.
+command -v fzf >/dev/null && source <(fzf --zsh)
+
+# zoxide: `j <part of name>` jumps to a frecent dir, `ji` picks one with fzf.
+# (--cmd j because `z` is the zathura alias.)
+command -v zoxide >/dev/null && eval "$(zoxide init zsh --cmd j)"
+
 # prevent weird error of enter becoming ^M in zsh
 ttyctl -f
 
