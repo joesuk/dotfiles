@@ -95,7 +95,6 @@ R/
 .config/vpn/
 .config/pia-wg/
 .config/wandb/
-.joinnow/
 
 # browser profiles and app state
 .config/chromium/
