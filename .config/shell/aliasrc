@@ -68,6 +68,7 @@ alias \
 	cheat="$EDITOR ${XDG_CONFIG_HOME:-$HOME/.config}/cheatsheet.txt" \
 	ref="shortcuts >/dev/null; source ${XDG_CONFIG_HOME:-$HOME/.config}/shell/shortcutrc ; source ${XDG_CONFIG_HOME:-$HOME/.config}/shell/zshnameddirrc" \
 	weath="less -S ${XDG_CACHE_HOME:-$HOME/.cache}/weatherreport" \
+	gmailctl="gmailctl --config ${XDG_CONFIG_HOME:-$HOME/.config}/gmailctl" \
 
 # git aliases
 alias \
