@@ -207,6 +207,8 @@ There are nine tags, active tags are highlighted in the top left.
 \f(CWMod+Shift+Insert\fP \(en Add the clipboard as a new snippet/bookmark
 .ITEM
 \f(CWMod+Ctrl+Insert\fP \(en Pick a bookmark from dmenu and open it in the browser
+.ITEM
+Bookmarks/snippets are one per line, \f(CW<url or text> # comment\fP; only the first word is typed/opened. Same actions from a terminal: \f(CWsnip type\fP, \f(CWsnip add\fP, \f(CWsnip open\fP.
 .LIST OFF
 .HEADING 2 "Audio"
 .PP
@@ -503,6 +505,29 @@ You'll have to restart the program to see its effects obviously.
 \f(CWCtrl+r\fP \(en reload
 .ITEM
 \f(CWW\fP \(en new terminal in location
+.LIST OFF
+.HEADING 2 "Shell (zsh)"
+.LI
+.ITEM
+\f(CWj <part of a dir name>\fP \(en Jump to the best-matching directory you visit often (zoxide; \f(CWj foo bar\fP matches both words)
+.ITEM
+\f(CWji\fP \(en Pick a directory from your zoxide history with fzf and cd there
+.ITEM
+\f(CWCtrl+r\fP \(en Fuzzy-search shell history (fzf)
+.ITEM
+\f(CWCtrl+t\fP \(en Fuzzy-pick a file and paste its path into the command line (fzf)
+.ITEM
+\f(CWAlt+c\fP \(en Fuzzy-pick a subdirectory and cd into it (fzf)
+.ITEM
+\f(CW**<Tab>\fP \(en fzf completion, e.g. \f(CWnvim **<Tab>\fP or \f(CWcd **<Tab>\fP
+.ITEM
+\f(CWCtrl+f\fP \(en Fuzzy-pick a file and cd to its directory
+.ITEM
+\f(CWCtrl+o\fP \(en Browse with lf and cd to where you quit
+.ITEM
+\f(CWCtrl+a\fP \(en Calculator (bc)
+.ITEM
+\f(CWCtrl+e\fP \(en Edit the current command line in nvim
 .LIST OFF
 .HEADING 1 "Commands"
 .HEADING 2 "Git"
