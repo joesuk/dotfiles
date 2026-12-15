@@ -1,0 +1,26 @@
+#!/bin/sh
+# Park a tmux pane: move it into its own detached session, named after its
+# command and pane id (e.g. claude-12), so it keeps running out of sight.
+# Bound to Ctrl+b d in ~/.config/tmux/tmux.conf; Ctrl+b a joins one back.
+#
+#   tmux-park-pane [PANE]    default: the current pane
+
+# Fall back to the current pane only when no argument was given at all; an
+# empty one is a mistake, not a request to park whatever pane this runs in.
+if [ $# -gt 0 ]; then pane="$1"; else pane="$TMUX_PANE"; fi
+case "$pane" in
+%[0-9]*) ;;
+*) echo "tmux-park-pane: no pane id (got '$pane')" >&2; exit 2 ;;
+esac
+
+cmd=$(tmux display -p -t "$pane" '#{pane_current_command}') || exit 1
+# Session names can't hold '.' or ':'.
+name=$(printf '%s-%s' "$cmd" "${pane#%}" | tr '.:' '__')
+
+# The new session starts with a placeholder window; move the pane in next to
+# it, then drop the placeholder.
+tmux new-session -d -s "$name" -n placeholder || exit 1
+placeholder=$(tmux display -p -t "$name:placeholder" '#{window_id}')
+tmux break-pane -d -s "$pane" -t "$name:" &&
+	tmux kill-window -t "$placeholder"
+tmux display "parked as $name (Ctrl+b a to bring back)" 2>/dev/null
