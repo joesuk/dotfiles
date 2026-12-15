@@ -298,6 +298,11 @@ function! s:LightTheme() abort
 	" back to colorscheme vim's dark defaults, recolored by role
 	set background=dark
 	call s:SyntaxColors()
+	" the reload cleared lightline's colors (no nested ColorScheme event)
+	if exists('g:loaded_lightline')
+		call lightline#update()
+		call lightline#highlight()
+	endif
 	" repaint, or lines drawn in truecolor before the switch (the gray
 	" cursor line) stay until the next full redraw
 	redraw!
