@@ -222,14 +222,12 @@ set runtimepath+=~/.config/nvim/plugged/lightline
 " colorscheme
 " colorscheme vim
 " colorscheme lightline_pink
-" Dark-background defaults in the terminal's own 16/256 colors (no truecolor,
-" see the end of this file). st's light palette maps those onto its inks, so
-" the same groups stay readable in light and dark (Alt+Shift+L) windows.
-set background=dark
 colorscheme vim
 
-" Syntax colors by role, using only terminal colors 0-15 so st's light and
-" dark palettes (Alt+Shift+L) both give each role its own readable color:
+" st light mode only (dark keeps the truecolor colorscheme above): when the
+" terminal reports a light background, keep vim's dark-background defaults but
+" drop truecolor and color syntax by role with terminal colors 0-15, which
+" st's light palette gives distinct readable inks:
 "   8 dim grey   9 red   10 green   11 yellow/ochre   12 blue
 "  13 magenta   14 teal   0 background (text on colored backgrounds)
 function! s:SyntaxColors() abort
@@ -286,11 +284,26 @@ function! s:SyntaxColors() abort
 	hi texParm           ctermfg=9  cterm=NONE
 	" markdown / vimwiki math (after/syntax/markdown.vim), same as tex math
 	hi MarkdownMath      ctermfg=13 cterm=NONE
+	" ctermfg=0 (the background color) stays readable on 13
+	hi Visual ctermfg=0 ctermbg=13 cterm=bold
 endfunction
-call s:SyntaxColors()
+let s:light = 0
+" Neovim sets 'background' from the terminal's reply after startup.
+function! s:LightTheme() abort
+	if s:light || &background !=# 'light'
+		return
+	endif
+	let s:light = 1
+	set notermguicolors
+	" back to colorscheme vim's dark defaults, recolored by role
+	set background=dark
+	call s:SyntaxColors()
+endfunction
 augroup syntaxcolors
 	autocmd!
-	autocmd ColorScheme * call s:SyntaxColors()
+	autocmd ColorScheme * if s:light | call s:SyntaxColors() | endif
+	autocmd OptionSet background call s:LightTheme()
+	autocmd VimEnter * call s:LightTheme()
 augroup END
 
 " Markdown inline math is defined in after/syntax/markdown.vim -- an
@@ -530,12 +543,11 @@ endfunction
 
 
 " Visual selection colors
-" ctermfg=0 (the background color) stays readable on 13 in both palettes.
-hi Visual guifg=#000000 guibg=#ff9500 gui=NONE cterm=bold ctermbg=13 ctermfg=0
+hi Visual guifg=#000000 guibg=#ff9500 gui=NONE cterm=bold ctermbg=13 ctermfg=15
 
-" No truecolor: with it st's light mode can only fold the 24-bit colors onto a
-" few inks and most syntax groups end up the same color.
-set notermguicolors
+" set termguicolors
+" (st light mode turns it off again, see s:LightTheme)
+set termguicolors
 
 " tex autocomplete on \Cref show equation number first
 function! s:CompareSectionNums(a, b)
