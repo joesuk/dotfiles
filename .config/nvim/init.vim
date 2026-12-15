@@ -228,6 +228,71 @@ set runtimepath+=~/.config/nvim/plugged/lightline
 set background=dark
 colorscheme vim
 
+" Syntax colors by role, using only terminal colors 0-15 so st's light and
+" dark palettes (Alt+Shift+L) both give each role its own readable color:
+"   8 dim grey   9 red   10 green   11 yellow/ochre   12 blue
+"  13 magenta   14 teal   0 background (text on colored backgrounds)
+function! s:SyntaxColors() abort
+	" general
+	hi Comment      ctermfg=8  ctermbg=NONE cterm=italic
+	hi Constant     ctermfg=13 cterm=NONE
+	hi String       ctermfg=13 cterm=NONE
+	hi Identifier   ctermfg=12 cterm=NONE
+	hi Statement    ctermfg=11 cterm=NONE
+	hi PreProc      ctermfg=14 cterm=NONE
+	hi Type         ctermfg=10 cterm=NONE
+	hi Special      ctermfg=9  cterm=NONE
+	hi Delimiter    ctermfg=8  cterm=NONE
+	hi Underlined   ctermfg=12 cterm=underline
+	hi Title        ctermfg=9  cterm=bold
+	hi Todo         ctermfg=0  ctermbg=11 cterm=bold
+	hi Error        ctermfg=0  ctermbg=1  cterm=NONE
+	hi ErrorMsg     ctermfg=0  ctermbg=1  cterm=NONE
+	hi WarningMsg   ctermfg=9  ctermbg=NONE
+	hi LineNr       ctermfg=8
+	hi CursorLineNr ctermfg=11 cterm=bold
+	hi NonText      ctermfg=8
+	hi SpecialKey   ctermfg=8
+	hi EndOfBuffer  ctermfg=8
+	hi Folded       ctermfg=8  ctermbg=NONE
+	hi Search       ctermfg=0  ctermbg=11 cterm=NONE
+	hi IncSearch    ctermfg=0  ctermbg=9  cterm=NONE
+	hi CurSearch    ctermfg=0  ctermbg=9  cterm=NONE
+	hi MatchParen   ctermfg=0  ctermbg=14 cterm=NONE
+	hi SpellBad     ctermfg=9  ctermbg=NONE cterm=underline
+	hi SpellCap     ctermfg=12 ctermbg=NONE cterm=underline
+	hi SpellRare    ctermfg=13 ctermbg=NONE cterm=underline
+	hi SpellLocal   ctermfg=14 ctermbg=NONE cterm=underline
+	" vimtex
+	hi texCmd            ctermfg=12 cterm=NONE
+	hi texCmdType        ctermfg=14 cterm=NONE
+	hi texCmdEnv         ctermfg=11 cterm=bold
+	hi texEnvArgName     ctermfg=11 cterm=NONE
+	hi texMathEnvArgName ctermfg=11 cterm=NONE
+	hi texCmdPart        ctermfg=9  cterm=bold
+	hi texPartArgTitle   ctermfg=NONE cterm=bold
+	hi texCmdRef         ctermfg=14 cterm=NONE
+	hi texRefArg         ctermfg=10 cterm=NONE
+	hi texArg            ctermfg=10 cterm=NONE
+	hi texOpt            ctermfg=8  cterm=NONE
+	hi texDelim          ctermfg=8  cterm=NONE
+	hi texMathZone       ctermfg=13 cterm=NONE
+	hi texMathDelim      ctermfg=13 cterm=bold
+	hi texMathDelimZone  ctermfg=13 cterm=bold
+	hi texMathCmd        ctermfg=12 cterm=NONE
+	hi texMathOper       ctermfg=9  cterm=NONE
+	hi texSpecialChar    ctermfg=9  cterm=NONE
+	hi texSymbol         ctermfg=9  cterm=NONE
+	hi texParm           ctermfg=9  cterm=NONE
+	" markdown / vimwiki math (after/syntax/markdown.vim), same as tex math
+	hi MarkdownMath      ctermfg=13 cterm=NONE
+endfunction
+call s:SyntaxColors()
+augroup syntaxcolors
+	autocmd!
+	autocmd ColorScheme * call s:SyntaxColors()
+augroup END
+
 " Markdown inline math is defined in after/syntax/markdown.vim -- an
 " `autocmd Syntax markdown syntax match ...` here does NOT survive, because
 " syntax.vim's own `au Syntax * call s:SynSet()` is registered by `syntax on`
@@ -465,7 +530,8 @@ endfunction
 
 
 " Visual selection colors
-hi Visual guifg=#000000 guibg=#ff9500 gui=NONE cterm=bold ctermbg=13 ctermfg=15
+" ctermfg=0 (the background color) stays readable on 13 in both palettes.
+hi Visual guifg=#000000 guibg=#ff9500 gui=NONE cterm=bold ctermbg=13 ctermfg=0
 
 " No truecolor: with it st's light mode can only fold the 24-bit colors onto a
 " few inks and most syntax groups end up the same color.
