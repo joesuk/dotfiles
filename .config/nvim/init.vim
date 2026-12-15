@@ -298,6 +298,9 @@ function! s:LightTheme() abort
 	" back to colorscheme vim's dark defaults, recolored by role
 	set background=dark
 	call s:SyntaxColors()
+	" repaint, or lines drawn in truecolor before the switch (the gray
+	" cursor line) stay until the next full redraw
+	redraw!
 endfunction
 augroup syntaxcolors
 	autocmd!
