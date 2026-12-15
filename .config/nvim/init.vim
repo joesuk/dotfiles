@@ -225,9 +225,9 @@ set runtimepath+=~/.config/nvim/plugged/lightline
 colorscheme vim
 
 " st light mode only (dark keeps the truecolor colorscheme above): when the
-" terminal reports a light background, keep vim's dark-background defaults but
-" drop truecolor and color syntax by role with terminal colors 0-15, which
-" st's light palette gives distinct readable inks:
+" terminal reports a light background, drop truecolor and color syntax by role
+" with terminal colors 0-15, which st's light palette gives distinct readable
+" inks:
 "   8 dim grey   9 red   10 green   11 yellow/ochre   12 blue
 "  13 magenta   14 teal   0 background (text on colored backgrounds)
 function! s:SyntaxColors() abort
@@ -286,32 +286,39 @@ function! s:SyntaxColors() abort
 	hi MarkdownMath      ctermfg=13 cterm=NONE
 	" ctermfg=0 (the background color) stays readable on 13
 	hi Visual ctermfg=0 ctermbg=13 cterm=bold
+	" current line: underline only, never a gray bar
+	hi CursorLine ctermbg=NONE cterm=underline
 endfunction
 let s:light = 0
-" Neovim sets 'background' from the terminal's reply after startup.
-function! s:LightTheme() abort
-	if s:light || &background !=# 'light'
+" Neovim sets 'background' from the terminal's reply: at startup, and again
+" whenever st flips a window (Alt+Shift+L sends a mode-2031 theme report).
+function! s:Theme() abort
+	let l:light = &background ==# 'light'
+	" dark at startup: nothing to change
+	if l:light == s:light && (l:light || &termguicolors)
 		return
 	endif
-	let s:light = 1
-	set notermguicolors
-	" back to colorscheme vim's dark defaults, recolored by role
-	set background=dark
-	call s:SyntaxColors()
-	" the reload cleared lightline's colors (no nested ColorScheme event)
+	let s:light = l:light
+	let &termguicolors = !l:light
+	colorscheme vim
+	" no nested ColorScheme event here: apply what its handlers would
+	if l:light
+		call s:SyntaxColors()
+	else
+		hi Visual guifg=#000000 guibg=#ff9500 gui=NONE cterm=bold ctermbg=13 ctermfg=15
+	endif
 	if exists('g:loaded_lightline')
 		call lightline#update()
 		call lightline#highlight()
 	endif
-	" repaint, or lines drawn in truecolor before the switch (the gray
-	" cursor line) stay until the next full redraw
+	" repaint, or lines drawn in the old colors stay until the next redraw
 	redraw!
 endfunction
 augroup syntaxcolors
 	autocmd!
 	autocmd ColorScheme * if s:light | call s:SyntaxColors() | endif
-	autocmd OptionSet background call s:LightTheme()
-	autocmd VimEnter * call s:LightTheme()
+	autocmd OptionSet background call s:Theme()
+	autocmd VimEnter * call s:Theme()
 augroup END
 
 " Markdown inline math is defined in after/syntax/markdown.vim -- an
