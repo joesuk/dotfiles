@@ -166,6 +166,18 @@ else
 	let s:c.tabline.right  = [ [ s:white, s:navy ] ]
 	let s:c.normal.error   = [ [ s:white, s:maroon ] ]
 	let s:c.normal.warning = [ [ s:navy, s:yellow ] ]
+	" Explicit 256-color values (no truecolor, see the end of this file);
+	" lightline's own guesses land on the wrong colors.
+	let s:cterm = {s:white: 231, s:black: 16, s:silver: 250, s:gray: 244,
+		\ s:navy: 18, s:teal: 30, s:purple: 90, s:maroon: 88, s:yellow: 226}
+	for s:mode in values(s:c)
+		for s:part in values(s:mode)
+			for s:m in s:part
+				call insert(s:m, s:cterm[s:m[1]], 2)
+				call insert(s:m, s:cterm[s:m[0]], 2)
+			endfor
+		endfor
+	endfor
 	let g:lightline#colorscheme#chicago95#palette = lightline#colorscheme#fill(s:c)
 endif
 
@@ -210,6 +222,10 @@ set runtimepath+=~/.config/nvim/plugged/lightline
 " colorscheme
 " colorscheme vim
 " colorscheme lightline_pink
+" Dark-background defaults in the terminal's own 16/256 colors (no truecolor,
+" see the end of this file). st's light palette maps those onto its inks, so
+" the same groups stay readable in light and dark (Alt+Shift+L) windows.
+set background=dark
 colorscheme vim
 
 " Markdown inline math is defined in after/syntax/markdown.vim -- an
@@ -451,8 +467,9 @@ endfunction
 " Visual selection colors
 hi Visual guifg=#000000 guibg=#ff9500 gui=NONE cterm=bold ctermbg=13 ctermfg=15
 
-" set termguicolors
-set termguicolors
+" No truecolor: with it st's light mode can only fold the 24-bit colors onto a
+" few inks and most syntax groups end up the same color.
+set notermguicolors
 
 " tex autocomplete on \Cref show equation number first
 function! s:CompareSectionNums(a, b)
