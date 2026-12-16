@@ -1,0 +1,30 @@
+#!/bin/sh
+# Run pomo-sync once per weekday evening, as soon as the laptop is awake
+# between 20:00 and 23:00. Started from xinitrc like mailsync-loop. Checks
+# every POMOSYNC_CHECK seconds (default 5 min), so after a resume from suspend
+# inside the window it syncs within a few minutes. A failed run (no network,
+# Drive error) is retried on the next check; a successful one is stamped so it
+# does not run again that day. Output goes to ~/.cache/pomosync.log.
+
+check="${POMOSYNC_CHECK:-300}"
+stamp="${XDG_CACHE_HOME:-$HOME/.cache}/pomosync.last"
+log="${XDG_CACHE_HOME:-$HOME/.cache}/pomosync.log"
+
+# one loop per session
+pidof -x -o $$ -o %PPID pomosync-loop >/dev/null && exit 0
+
+while :; do
+	today=$(date +%F)
+	dow=$(date +%u)        # 1=Mon .. 7=Sun
+	hour=$(date +%H)
+	if [ "$dow" -le 5 ] && [ "$hour" -ge 20 ] && [ "$hour" -lt 23 ] &&
+		[ "$(cat "$stamp" 2>/dev/null)" != "$today" ]; then
+		if out=$(pomo-sync 2>&1); then
+			echo "$today" > "$stamp"
+			n=$(printf '%s\n' "$out" | grep -c '^    ')
+			notify-send "pomo synced" "$n new entr$([ "$n" = 1 ] && echo y || echo ies) from Drive"
+		fi
+		printf '== %s\n%s\n' "$(date '+%F %T')" "$out" >> "$log"
+	fi
+	sleep "$check"
+done
