@@ -18,7 +18,8 @@
 # Override with VPN_HOST=<asa> (pin) or VPN_HOSTS="<asa> <asa> ..." (probe order).
 set -euo pipefail
 
-NYU_USER="${NYU_USER:-js10454}"
+NYU_USER="${NYU_USER:-$(cat "$(getent passwd "${SUDO_USER:-$(id -un)}" | cut -d: -f6)/.config/nyu-netid" 2>/dev/null)}"
+[ -n "$NYU_USER" ] || { echo "set NYU_USER or put your NetID in ~/.config/nyu-netid" >&2; exit 1; }
 VPN_HOST="${VPN_HOST:-}"   # pin one ASA; empty = probe VPN_HOSTS in order
 VPN_HOSTS="${VPN_HOSTS:-vpn.nyu.edu vpnrasb-10wp-new-vl500.nyu.edu vpnrasa-wwh-new-vl500.nyu.edu}"
 PIDFILE=/run/openconnect-nyu.pid

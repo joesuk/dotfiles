@@ -146,3 +146,7 @@ visual-studio-code-bin/
 .config/textext/
 .local/share/applications/claude-code-url-handler.desktop
 .local/share/larbs/snippets
+
+# NYU NetID kept out of the public repo
+.config/nyu-netid
+.ssh/config.d/

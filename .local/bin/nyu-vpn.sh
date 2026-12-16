@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-NYU_USER="js10454"
+NYU_USER="${NYU_USER:-$(cat "$(getent passwd "${SUDO_USER:-$(id -un)}" | cut -d: -f6)/.config/nyu-netid" 2>/dev/null)}"
+[ -n "$NYU_USER" ] || { echo "set NYU_USER or put your NetID in ~/.config/nyu-netid" >&2; exit 1; }
 VPN_HOST="vpn.nyu.edu"
 BROWSER_WRAPPER="/tmp/nyu-browser.sh"
 

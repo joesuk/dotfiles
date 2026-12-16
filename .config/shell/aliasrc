@@ -60,7 +60,7 @@ alias \
 	update="pacman -S archlinux-keyring && pacman -Syyu ; sh $HOME/.local/bin/remaps" \
 	ginsburg1="ssh js5338@ruth.rcs.columbia.edu" \
 	ginsburg2="ssh js5338@bader.rcs.columbia.edu" \
-	torch="ssh -o StrictHostKeyChecking=no js10454@login.torch.hpc.nyu.edu" \
+	torch="ssh torch" \
 
 alias \
 	lf="lfub" \
@@ -93,7 +93,7 @@ alias \
 vpn() { case "$1" in on|off|status) vpn-chi "$@" ;; *) command vpn "$@" ;; esac; }
 
 # nyu vpn stuff
-alias nyuvpn="sudo echo "Sudo first" && openconnect --user=js10454 vpn.nyu.edu --useragent=AnyConnect --cookieonly | sudo openconnect vpn.nyu.edu --useragent=AnyConnect --cookie-on-stdin"
+alias nyuvpn='sudo echo "Sudo first" && openconnect --user="$(cat ~/.config/nyu-netid)" vpn.nyu.edu --useragent=AnyConnect --cookieonly | sudo openconnect vpn.nyu.edu --useragent=AnyConnect --cookie-on-stdin'
 alias nyuvpnsimple="sudo openconnect --protocol=anyconnect --cookie-on-stdin https://vpn.nyu.edu"
 
 # google drive -- strictly on demand, nothing runs in the background
