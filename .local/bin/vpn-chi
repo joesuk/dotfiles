@@ -1,0 +1,73 @@
+#!/bin/sh
+# Proton WireGuard to Chicago (US-FREE#48), on/off/status. Backs the
+# `vpn on|off|status` shell function in aliasrc; any other `vpn` argument
+# goes to the protonvpn-manager tool in /usr/local/bin.
+#
+# Safety, after the 2026-11-23 outage: only wg-quick brings the tunnel up;
+# refuse if the running kernel has no modules (the nft failure cause, fix
+# is a reboot); and only report "on" after a handshake and an exit IP in
+# the US -- otherwise tear it down again.
+
+conf="${VPN_CHI_CONF:-$HOME/.config/vpn/locations/us-1-v4.conf}"
+locs="$HOME/.config/vpn/locations"
+iface=$(basename "$conf" .conf)
+
+refresh() { pkill -RTMIN+4 dwmblocks 2>/dev/null; }
+
+active() { ip -br link show type wireguard 2>/dev/null | awk '{print $1}'; }
+
+exitinfo() {
+	curl -s --max-time 8 https://ipinfo.io/json |
+		sed -n 's/.*"\(city\|country\|ip\)": *"\([^"]*\)".*/\2/p' | paste -sd' '
+}
+
+down_all() {
+	for i in $(active); do
+		if [ -f "$locs/$i.conf" ]; then
+			sudo wg-quick down "$locs/$i.conf"
+		else
+			echo "vpn: $i is up but $locs/$i.conf is missing; run: sudo ip link del $i" >&2
+		fi
+	done
+}
+
+case "$1" in
+on)
+	if active | grep -qx "$iface"; then
+		echo "already on: $iface ($(exitinfo))"; exit 0
+	fi
+	[ -d "/lib/modules/$(uname -r)" ] || {
+		echo "vpn: kernel $(uname -r) has no modules in /lib/modules (updated?) -- reboot first" >&2
+		exit 1
+	}
+	[ -n "$(active)" ] && { echo "closing $(active | paste -sd' ') first"; down_all; }
+	sudo wg-quick up "$conf" || { echo "vpn: wg-quick up failed" >&2; refresh; exit 1; }
+	ok=0
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		hs=$(sudo wg show "$iface" latest-handshakes 2>/dev/null | awk '{print $2}')
+		[ -n "$hs" ] && [ "$hs" -gt 0 ] && { ok=1; break; }
+		sleep 1
+	done
+	info=$(exitinfo)
+	if [ "$ok" = 1 ] && echo "$info" | grep -qw US; then
+		echo "vpn on: $info"
+	else
+		echo "vpn: no handshake or exit IP not in US (${info:-no reply}); taking it down" >&2
+		sudo wg-quick down "$conf"
+		refresh; exit 1
+	fi
+	refresh ;;
+off)
+	[ -z "$(active)" ] && { echo "already off"; exit 0; }
+	down_all
+	refresh
+	echo "vpn off: $(exitinfo)" ;;
+status)
+	if [ -n "$(active)" ]; then
+		echo "on: $(active | paste -sd' ') -- $(exitinfo)"
+	else
+		echo "off -- $(exitinfo)"
+	fi ;;
+*)
+	echo "usage: vpn on | off | status" >&2; exit 2 ;;
+esac

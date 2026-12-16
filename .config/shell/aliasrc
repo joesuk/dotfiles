@@ -88,6 +88,10 @@ alias \
 	grubmake="sudo grub-mkconfig -o /boot/grub/grub.cfg" \
 	envactivate="source env/bin/activate"
 
+# proton vpn: `vpn on|off|status` = Chicago WireGuard (vpn-chi); anything
+# else goes to protonvpn-manager's vpn in /usr/local/bin
+vpn() { case "$1" in on|off|status) vpn-chi "$@" ;; *) command vpn "$@" ;; esac; }
+
 # nyu vpn stuff
 alias nyuvpn="sudo echo "Sudo first" && openconnect --user=js10454 vpn.nyu.edu --useragent=AnyConnect --cookieonly | sudo openconnect vpn.nyu.edu --useragent=AnyConnect --cookie-on-stdin"
 alias nyuvpnsimple="sudo openconnect --protocol=anyconnect --cookie-on-stdin https://vpn.nyu.edu"
