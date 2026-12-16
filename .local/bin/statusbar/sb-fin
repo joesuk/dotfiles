@@ -2,11 +2,13 @@
 # sb-fin - net worth in thousands of USD, from ~/dox/finances/amounts*.json.
 # Everything account-specific lives in those (private) files; this script
 # knows no account names, currencies or tickers:
-#   cash_accounts.<label>.{amount,ccy}  cash in any currency, live spot FX
-#   <coin>_amount                       crypto, priced via Coinbase
-#   <ticker>_shares                     stocks/ETFs, priced via Yahoo
-#   cash                                legacy flat USD cash
-# Prices are all keyless: Coinbase (crypto + FX), Yahoo (equities).
+#   cash_accounts.<label>.{amount,ccy}  balances in any currency, live spot FX
+#   <sym>_amount                        quantity, priced by the spot endpoint
+#   <sym>_shares                        quantity, priced by the chart endpoint
+#   cash                                legacy flat base-currency balance
+#   _groups                             display group per key or per suffix
+# Every label, symbol and group name comes from those files; none is written
+# here. Prices are keyless from two public endpoints.
 
 FIN_DIR="$HOME/dox/finances"
 TAB=$(printf '\t')
@@ -24,6 +26,10 @@ quote() {
 		jq -r '.chart.result[0].meta.regularMarketPrice // 0'
 }
 upper() { echo "$1" | tr '[:lower:]' '[:upper:]'; }
+
+# display group for a holding: per-key override, else per-suffix default
+grp() { jq -r --arg k "$1" --arg d "$2" '._groups as $g |
+	$g[$k] // $g[$d] // "other"' "$3"; }
 
 # group<TAB>label<TAB>usd  ->  formatted table
 fmt() {
@@ -48,13 +54,14 @@ fmt() {
 rows() {
 	f=$1
 	jq -r --argjson r "$rates" '
+		(._groups["cash_accounts"] // "other") as $g |
 		if has("cash_accounts") then
 			.cash_accounts | to_entries[] |
 			(.value.ccy // "USD") as $c |
-			if $c == "USD" then "cash\t\(.key)\t\(.value.amount)"
-			elif $r[$c] then "cash\t\(.key)\t\(.value.amount / ($r[$c] | tonumber))"
+			if $c == "USD" then "\($g)\t\(.key)\t\(.value.amount)"
+			elif $r[$c] then "\($g)\t\(.key)\t\(.value.amount / ($r[$c] | tonumber))"
 			else "sb-fin: no rate for \($c), skipping \(.key)\n" | stderr | empty end
-		else "cash\tcash\t\(.cash // 0)" end' "$f"
+		else "\($g)\t\($g)\t\(.cash // 0)" end' "$f"
 
 	for k in $(jq -r 'keys_unsorted[] | select(endswith("_amount"))' "$f"); do
 		n=$(jq -r --arg k "$k" '.[$k] // 0' "$f")
@@ -62,7 +69,8 @@ rows() {
 		sym=$(upper "${k%_amount}")
 		px=$(spot "$sym")
 		[ "$px" = 0 ] && { echo "sb-fin: no $sym price" >&2; continue; }
-		printf 'crypto\t%s\t%s\n' "$sym" "$(echo "$n * $px" | bc -l)"
+		printf '%s\t%s\t%s\n' "$(grp "${k%_amount}" _amount "$f")" \
+			"$sym" "$(echo "$n * $px" | bc -l)"
 	done
 
 	for k in $(jq -r 'keys_unsorted[] | select(endswith("_shares"))' "$f"); do
@@ -71,7 +79,8 @@ rows() {
 		sym=$(upper "${k%_shares}")
 		px=$(quote "$sym")
 		[ "$px" = 0 ] && { echo "sb-fin: no $sym price" >&2; continue; }
-		printf 'equities\t%s\t%s\n' "$sym" "$(echo "$n * $px" | bc -l)"
+		printf '%s\t%s\t%s\n' "$(grp "${k%_shares}" _shares "$f")" \
+			"$sym" "$(echo "$n * $px" | bc -l)"
 	done
 }
 
