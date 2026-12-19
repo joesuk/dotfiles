@@ -101,6 +101,7 @@ R/
 .config/chromium/
 .config/firefox/*
 !.config/firefox/user.js
+!.config/firefox/agent-user.js
 !.config/firefox/ubo-*
 .config/firefox/ubo-backup*
 .config/google-chrome/
