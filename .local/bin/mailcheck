@@ -1,0 +1,26 @@
+#!/bin/sh
+# Check mail now (Mod+F8) and always say how it went. mailsync on its own only
+# notifies when there is new mail, so a manual check with nothing new looks
+# like nothing happened.
+
+note() { notify-send -a mailcheck -h string:x-dunst-stack-tag:mailcheck "$@"; }
+
+note -t 0 "📬 Checking mail…"
+
+err="$(mktemp)"
+out="$(mailsync 2>"$err")"
+errors="$(grep -v '^[[:space:]]*$' "$err" | tail -n 5)"
+rm -f "$err"
+
+if [ -n "$errors" ]; then
+	note -u critical "📭 Mail check failed" "$errors"
+elif echo "$out" | grep -q "already running"; then
+	note "📬 Mail" "A sync is already running."
+else
+	new="$(echo "$out" | sed -n 's/^\([0-9][0-9]*\) new mail for .*/\1/p' | paste -sd+ - | bc)"
+	if [ "${new:-0}" -gt 0 ]; then
+		note "📬 Mail checked" "$new new."
+	else
+		note "📭 Mail checked" "No new mail."
+	fi
+fi
