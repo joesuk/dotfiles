@@ -156,3 +156,6 @@ visual-studio-code-bin/
 # personal task notes
 /tasks/
 .config/ytsub/
+
+# feed list is personal (subscriptions); kept local only
+.config/newsboat/urls
