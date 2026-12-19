@@ -209,7 +209,25 @@ def show_info(i, desc=True):
 
 # ---------- transcript ----------
 
+def spoken_lang(info):
+    """The video's original spoken language. Auto-dubbed videos have several audio
+    tracks and a '<lang>-orig' caption track per dub, so look for the audio track
+    yt-dlp marks as original first, then the declared language, then '-orig'."""
+    for f in info.get("formats") or []:
+        if f.get("acodec") not in (None, "none") and f.get("language") and \
+                (f.get("language_preference") == 10 or "original" in (f.get("format_note") or "").lower()):
+            return f["language"]
+    lang = (info.get("language") or "").strip()
+    if lang:
+        return lang
+    orig = sorted(k[:-5] for k in (info.get("automatic_captions") or {}) if k.endswith("-orig"))
+    return orig[0] if orig else None
+
+
 def pick_track(info, lang):
+    """lang='auto': the video's own language (uploaded captions, else YouTube's
+    speech-recognition track); never a machine translation. An explicit lang may
+    fall back to YouTube's machine translation, labelled 'auto-translated'."""
     def match(d, keys):
         for k in keys:
             if k in d:
@@ -218,12 +236,32 @@ def pick_track(info, lang):
 
     subs = info.get("subtitles") or {}
     auto = info.get("automatic_captions") or {}
+    subs = {k: v for k, v in subs.items() if k != "live_chat"}
+    spoken = spoken_lang(info)
+    if lang == "auto":
+        if spoken:
+            base = spoken.split("-")[0]
+            k = match(subs, [spoken, base] + sorted(x for x in subs if x.split("-")[0] == base))
+            if k:
+                return subs[k], k, "manual"
+            k = match(auto, [spoken + "-orig", base + "-orig"])
+            if k:
+                return auto[k], k, "auto"
+        if subs:  # spoken language unknown: any uploaded track, English first
+            k = match(subs, ["en"] + sorted(x for x in subs if x.startswith("en-"))) or sorted(subs)[0]
+            return subs[k], k, "manual"
+        return None, None, None
     k = match(subs, [lang] + sorted(x for x in subs if x.startswith(lang + "-")))
     if k:
         return subs[k], k, "manual"
-    k = match(auto, [lang + "-orig", lang])
+    k = match(auto, [lang + "-orig"])
     if k:
-        return auto[k], k, "auto" if k.endswith("-orig") else "auto-translated"
+        if spoken and spoken.split("-")[0] != lang.split("-")[0]:
+            return auto[k], k, f"auto, from YouTube's AI {lang} dub of {spoken} audio = a translation"
+        return auto[k], k, "auto"
+    k = match(auto, [lang])
+    if k:
+        return auto[k], k, f"auto-translated from {spoken or '?'} by YouTube"
     return None, None, None
 
 
@@ -266,7 +304,8 @@ def get_transcript(vid, lang):
     tracks, key, kind = pick_track(full, lang)
     if not tracks:
         langs = ", ".join(sorted(full.get("subtitles") or {})) or "none"
-        sys.exit(f"ytr: no '{lang}' captions for {vid} (manual subtitle languages: {langs})")
+        sys.exit(f"ytr: no '{lang}' captions for {vid} (uploaded caption languages: {langs}; "
+                 f"spoken language: {spoken_lang(full) or 'unknown'}; YouTube made no automatic captions)")
     by_ext = {t.get("ext"): t["url"] for t in tracks if t.get("url")}
     if "json3" in by_ext:
         segs = parse_json3(fetch_url(by_ext["json3"], cookies))
@@ -274,7 +313,7 @@ def get_transcript(vid, lang):
         segs = parse_vtt(fetch_url(by_ext["vtt"], cookies))
     else:
         sys.exit(f"ytr: no json3/vtt caption format for {vid}")
-    data = {"lang": key, "kind": kind, "segments": segs}
+    data = {"lang": key, "kind": kind, "spoken": spoken_lang(full), "segments": segs}
     csave(vid, name, data)
     return data
 
@@ -291,7 +330,8 @@ def show_transcript(t, ts):
         cur.append(text)
     if cur:
         chunks.append((start, cur))
-    print(f"Transcript ({t['kind']}, {t['lang']}):")
+    sp = f", spoken language {t['spoken']}" if t.get("spoken") else ""
+    print(f"Transcript ({t['kind']}, {t['lang']}{sp}):")
     for s, parts in chunks:
         joined = ""
         for p in parts:  # caption events don't carry the space between them
@@ -482,7 +522,8 @@ def main():
     s = sub("transcript", cmd_transcript, "transcript as plain text")
     s.add_argument("video")
     s.add_argument("--ts", action="store_true", help="[mm:ss] marks every ~30 s")
-    s.add_argument("--lang", default="en")
+    s.add_argument("--lang", default="auto", help="caption language; default: the video's own "
+                   "(no machine translation). e.g. --lang en on a Korean video = YouTube's translation")
     s = sub("comments", cmd_comments, "comments with replies")
     s.add_argument("video")
     s.add_argument("-n", type=int, default=100)
@@ -490,7 +531,8 @@ def main():
     s = sub("read", cmd_read, "info + transcript")
     s.add_argument("video")
     s.add_argument("--ts", action="store_true")
-    s.add_argument("--lang", default="en")
+    s.add_argument("--lang", default="auto", help="caption language; default: the video's own "
+                   "(no machine translation). e.g. --lang en on a Korean video = YouTube's translation")
     s = sub("list", cmd_list, "videos of a channel or playlist")
     s.add_argument("url", help="channel URL, @handle, or playlist URL")
     s.add_argument("-n", type=int, default=30)

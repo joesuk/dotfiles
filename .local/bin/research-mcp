@@ -54,9 +54,9 @@ TOOLS = [
             "video": VIDEO,
             "timestamps": {"type": "boolean", "default": False,
                            "description": "Prefix ~30 s chunks with [m:ss] (for citing)."},
-            "lang": {"type": "string", "default": "en", "description": "Caption language, e.g. en, ko, ja."},
+            "lang": {"type": "string", "default": "auto", "description": "Caption language. Default auto = the video's own spoken language, no machine translation (translate it yourself). An explicit code (en, ko, ja) may return YouTube's machine translation, labelled auto-translated."},
             **PAGING}},
-        "argv": lambda a: ["read", a["video"], "--lang", a.get("lang", "en")]
+        "argv": lambda a: ["read", a["video"], "--lang", a.get("lang", "auto")]
         + (["--ts"] if a.get("timestamps") else []),
     },
     {
@@ -72,9 +72,9 @@ TOOLS = [
         "inputSchema": {"type": "object", "required": ["video"], "properties": {
             "video": VIDEO,
             "timestamps": {"type": "boolean", "default": False},
-            "lang": {"type": "string", "default": "en"},
+            "lang": {"type": "string", "default": "auto", "description": "auto = video's own language; or en, ko, ja..."},
             **PAGING}},
-        "argv": lambda a: ["transcript", a["video"], "--lang", a.get("lang", "en")]
+        "argv": lambda a: ["transcript", a["video"], "--lang", a.get("lang", "auto")]
         + (["--ts"] if a.get("timestamps") else []),
     },
     {
