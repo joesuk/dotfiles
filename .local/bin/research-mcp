@@ -140,7 +140,9 @@ TOOLS += [
         "name": "reddit_search_comments",
         "description": "Full-text search of comment bodies within one subreddit (or by one author), "
                        "newest first, with links to each comment. Finds what people said even when "
-                       "thread titles don't mention it. Needs subreddit or author.",
+                       "thread titles don't mention it. Needs subreddit or author. Common words "
+                       "return in seconds; rare words (e.g. a vendor name) in a big subreddit are "
+                       "scanned month by month and can take minutes per year: give a narrow 'after'.",
         "inputSchema": {"type": "object", "required": ["text"], "properties": {
             "text": {"type": "string"},
             "subreddit": SUB,
@@ -157,7 +159,8 @@ TOOLS += [
         "description": "Posts in a subreddit (or by an author) in a date range, newest first, with "
                        "an optional case-insensitive regex on title + body; most_discussed=true "
                        "scans up to 1000 posts and orders by comment count. Good for 'posts about X "
-                       "in r/Y between dates'.",
+                       "in r/Y between dates'. Speed: ~3 s per 100 posts scanned (a busy "
+                       "subreddit-year can be 30k posts = ~15 min), so keep date ranges tight.",
         "inputSchema": {"type": "object", "properties": {
             "subreddit": SUB,
             "author": {"type": "string"},

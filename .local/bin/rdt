@@ -41,25 +41,33 @@ def note(msg):
 
 # ---------- http / cache ----------
 
-def api(path, **params):
-    """GET an Arctic Shift endpoint, politely, retrying its 'slow down' timeouts."""
+def api(path, tries=4, soft=False, **params):
+    """GET an Arctic Shift endpoint politely.
+
+    Arctic Shift gives each IP a budget of server query time per minute. Once
+    it is spent, every request fails at once with 'Timeout. Maybe slow down a
+    bit' (HTTP 422) until x-ratelimit-reset: then we wait for the reset. A
+    query that is itself too heavy fails the same way but only after ~10 s:
+    then soft=True returns None so the caller can narrow the date range.
+    """
     global _last
     params = {k: v for k, v in params.items() if v not in (None, "", False)}
     url = f"{API}/{path}?{urllib.parse.urlencode(params)}"
-    for attempt in range(5):
+    attempt = waits = 0
+    while True:
         wait = _last + SLEEP - time.time()
         if wait > 0:
             time.sleep(wait)
-        reset = None
+        reset, t0 = None, time.time()
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA})
             with urllib.request.urlopen(req, timeout=60) as r:
-                body = json.loads(r.read())
+                body = json.loads(r.read(), strict=False)
             err = body.get("error")
         except urllib.error.HTTPError as e:
             reset = e.headers.get("x-ratelimit-reset")
             try:
-                err = json.loads(e.read()).get("error") or f"HTTP {e.code}"
+                err = json.loads(e.read(), strict=False).get("error") or f"HTTP {e.code}"
             except ValueError:
                 err = f"HTTP {e.code}"
             retryable = e.code in (429, 500, 502, 503, 504, 522) or \
@@ -69,15 +77,26 @@ def api(path, **params):
             body = None
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             err, body = str(e), None
-        finally:
-            _last = time.time()
+        elapsed = time.time() - t0
+        _last = time.time()
         if body is not None and not err:
             return body.get("data")
-        if attempt < 4:
-            # rate limited: wait for the window to reset; server timeouts: back off
-            delay = min(int(reset) + 1, 70) if reset and "many" in err.lower() else 5 * 2 ** attempt
-            note(f"Arctic Shift: {err}; retrying in {delay} s")
+        if reset and elapsed < 3 and waits < 10:  # budget spent: wait for the window
+            waits += 1
+            delay = min(int(reset) + 1, 70)
+            note(f"Arctic Shift rate budget used up; waiting {delay} s")
             time.sleep(delay)
+            continue
+        if soft and elapsed >= 3:  # query itself too heavy
+            return None
+        attempt += 1
+        if attempt >= tries:
+            break
+        delay = 5 * 2 ** (attempt - 1)
+        note(f"Arctic Shift: {err}; retrying in {delay} s")
+        time.sleep(delay)
+    if soft:
+        return None
     die(f"Arctic Shift kept failing: {err}. Narrow the date range (--after/--before) or try later.")
 
 
@@ -243,14 +262,46 @@ def cmd_thread(a):
 def cmd_comments(a):
     if not (a.sub or a.author):
         die("comment search needs --sub or --author (Arctic Shift has no sitewide text search)")
-    data = api("comments/search", subreddit=a.sub, author=a.author, body=a.text, link_id=None,
-               after=when(a.after), before=when(a.before), limit=min(a.n, 100), sort="desc")
+    q = dict(subreddit=a.sub, author=a.author, body=a.text)
+    data = api("comments/search", tries=2, soft=True, after=when(a.after), before=when(a.before),
+               limit=min(a.n, 100), sort="desc", **q)
+    if data is None:  # rare words time out over a big range: walk back a month at a time
+        data = windowed("comments/search", q, a.n, a.after or "12m", a.before)
     if a.json:
         return print(json.dumps(data, ensure_ascii=False, indent=1))
     for c in data or []:
         print(comment_line(c, a.chars))
         print()
     note(f"{len(data or [])} comments (newest first)")
+
+
+def epoch(s):
+    v = when(s)
+    if v is None or isinstance(v, int):
+        return v
+    return int(datetime.strptime(v, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp())
+
+
+def windowed(path, q, n, after, before):
+    """Search newest-first in 30-day windows (split further if a window times out)."""
+    stop, cur = epoch(after), epoch(before) or int(time.time())
+    note(f"search timed out over the whole range; scanning month by month back to {day(stop)}")
+    out, step, skipped = [], 30 * 86400, []
+    while cur > stop and len(out) < n:
+        lo = max(stop, cur - step)
+        got = api(path, tries=3, soft=True, after=lo, before=cur, limit=100, sort="desc", **q)
+        if got is None and cur - lo > 4 * 86400:
+            step = max(4 * 86400, step // 2)  # window too big: halve and retry it
+            continue
+        if got is None:
+            skipped.append(f"{day(lo)}..{day(cur)}")
+        else:
+            out += got
+            step = 30 * 86400
+        cur = lo
+    if skipped:
+        note(f"windows that kept timing out (not searched): {', '.join(skipped)}")
+    return out[:n]
 
 
 def cmd_posts(a):
@@ -264,6 +315,8 @@ def cmd_posts(a):
         if not page:
             break
         seen += len(page)
+        if seen % 2000 == 0:
+            note(f"scanned {seen} posts, back to {day(page[-1]['created_utc'])}, {len(found)} matches")
         for p in page:
             if not grep or grep.search(p.get("title") or "") or grep.search(p.get("selftext") or ""):
                 found.append(p)
@@ -299,7 +352,9 @@ def cmd_find(a):
                                stderr=subprocess.DEVNULL, timeout=240)
             except (OSError, subprocess.TimeoutExpired) as e:
                 die(f"codex search failed: {e}")
-            text = open(out).read() if os.path.exists(out) else ""
+            if not os.path.exists(out):
+                die("codex search failed (no answer written; is codex logged in?)")
+            text = open(out).read()
         hits, ids = [], set()
         for line in text.splitlines():
             m = re.search(r"https?://(?:www\.|old\.)?reddit\.com/r/\w+/comments/([a-z0-9]+)\S*", line)
@@ -307,9 +362,11 @@ def cmd_find(a):
                 ids.add(m.group(1))
                 title = line.split("|", 1)[1].strip() if "|" in line else ""
                 hits.append({"id": m.group(1), "url": m.group(0).rstrip(").,"), "title": title})
-        if not hits:
-            die("codex search found no Reddit threads (or codex is unavailable)")
         cache_put(f"find_{key}", hits)
+    if not hits:
+        note("web search found no Reddit threads for this; for niche names try "
+             "`rdt comments <name> --sub <subreddit>` (searches comment text in the archive)")
+        return
     if a.json:
         return print(json.dumps(hits, ensure_ascii=False, indent=1))
     for n, h in enumerate(hits, 1):
@@ -339,7 +396,8 @@ def main():
     s.add_argument("text", nargs="?", default="")
     s.add_argument("--sub")
     s.add_argument("--author")
-    s.add_argument("--after", help="YYYY-MM-DD, YYYY-MM or 30d/6m/1y")
+    s.add_argument("--after", help="YYYY-MM-DD, YYYY-MM or 30d/6m/1y (rare words: searched "
+                   "month by month, default back 12m)")
     s.add_argument("--before")
     s.add_argument("-n", type=int, default=50)
     s.add_argument("--chars", type=int, default=400, help="characters of each comment")
