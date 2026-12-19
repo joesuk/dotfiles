@@ -1,0 +1,20 @@
+#!/bin/sh
+# Start the "agent" Firefox profile that Claude Code / Codex drive through
+# FoxMCP (task 27). Own process, so dwm puts it on tag 9 (CLAUDETEST=1 and
+# class claudetest) and it never touches the normal Firefox on tag 1.
+# Does nothing if it is already running.
+
+prof="$HOME/.mozilla/firefox/agent"
+[ -d "$prof" ] || { echo "agentfox: no profile at $prof" >&2; exit 1; }
+
+if pgrep -u "$(id -u)" -f -- "-profile $prof" >/dev/null; then
+	echo "agentfox: already running"
+	exit 0
+fi
+
+cat "$HOME/.config/firefox/user.js" "$HOME/.config/firefox/agent-user.js" \
+	>"$prof/user.js"
+
+CLAUDETEST=1 MOZ_NO_REMOTE=1 setsid -f firefox --new-instance \
+	--class=claudetest --name=claudetest -profile "$prof" "$@" \
+	>/dev/null 2>&1
