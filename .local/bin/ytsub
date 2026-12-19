@@ -44,7 +44,8 @@ DEFAULTS = {
     "video_dir": "~/dox/vids/yt",
     "days": "14",          # only uploads from the last N days
     "max_hours": "3",      # skip uploads longer than this (long streams, marathons)
-    "max_gb": "10",        # total size of audio_dir + video_dir; oldest files deleted beyond it
+    "max_gb": "50",        # total size of audio_dir + video_dir; oldest files deleted beyond it
+    "per_run_gb": "10",    # stop a run after downloading this much (checked between channels)
     "delete_after_days": "0",  # delete downloads older than N days (0 = never, only max_gb)
     "audio_q": "low",
     "video_q": "720",
@@ -205,25 +206,26 @@ def chan_folder(c, s):
                         folder_name(c["name"]))
 
 
-def ytdlp_args(c, s, archive):
+def ytdlp_args(c, s, archive, backfill=0):
     o = c["opts"]
     cutoff = (date.today() - timedelta(days=int(s["days"]))).strftime("%Y%m%d")
     out = os.path.join(chan_folder(c, s), "%(upload_date>%Y-%m-%d)s %(title).150B [%(id)s].%(ext)s")
     max_s = int(float(o.get("max", s["max_hours"])) * 3600)
-    filt = (f"upload_date>={cutoff} & !is_live & live_status!=is_upcoming"
-            f" & duration & duration<={max_s}")
+    filt = f"!is_live & live_status!=is_upcoming & duration & duration<={max_s}"
+    if not backfill:
+        filt = f"upload_date>={cutoff} & " + filt
     if o.get("min"):
         filt += f" & duration>={int(float(o['min']) * 60)}"
     args = ["yt-dlp", "--ignore-config", "-i", "--no-warnings",
             f"https://www.youtube.com/channel/{c['id']}/videos",
-            "--playlist-end", str(int(o.get("n", 10))),
+            "--playlist-end", str(backfill or int(o.get("n", 10))),
             "--download-archive", archive,
             "--match-filters", filt,
-            # the Videos tab is newest first: stop at the first upload older than the cutoff
-            "--break-match-filters", f"upload_date>=?{cutoff}",
             "--sleep-requests", "1", "--sleep-interval", "2",
             "--embed-metadata", "--embed-chapters", "-o", out,
             "--print", "after_move:filepath", "--no-simulate"]
+    if not backfill:  # the Videos tab is newest first: stop at the first upload older than the cutoff
+        args += ["--break-match-filters", f"upload_date>=?{cutoff}"]
     if c["mode"] == "audio":
         q = o.get("q", s["audio_q"])
         if q not in AUDIO_Q:
@@ -241,8 +243,8 @@ QUIET_ERRORS = ("members-only", "Join this channel", "Premieres in", "This live 
                 "has not made this video available")
 
 
-def run_channel(c, s, archive, dry):
-    args = ytdlp_args(c, s, archive)
+def run_channel(c, s, archive, dry, backfill=0):
+    args = ytdlp_args(c, s, archive, backfill)
     if dry:
         print(shlex.join(args))
         return []
@@ -328,9 +330,17 @@ def cmd_fetch(a):
     except BlockingIOError:
         sys.exit("ytsub: another fetch is running")
     archive = os.path.join(DATA, "archive.txt")
-    got = {}
-    for c in chans:
-        new = run_channel(c, s, archive, a.dry_run)
+    got, run_bytes = {}, 0
+    budget = float(s["per_run_gb"]) * 1e9
+    if a.backfill and not a.dry_run:
+        log(f"backfill: newest {a.backfill} uploads per channel, ignoring days and per_run_gb")
+    for n, c in enumerate(chans):
+        if not a.backfill and run_bytes >= budget:
+            log(f"fetch: per-run limit {s['per_run_gb']} GB reached; "
+                f"skipped {len(chans) - n} channels until next run")
+            break
+        new = run_channel(c, s, archive, a.dry_run, a.backfill)
+        run_bytes += sum(os.path.getsize(f) for f in new if os.path.exists(f))
         if new:
             got[c["name"]] = len(new)
     if a.dry_run:
@@ -383,6 +393,8 @@ def main():
     f.add_argument("name", nargs="?")
     f.add_argument("-n", "--dry-run", action="store_true", help="print the yt-dlp commands only")
     f.add_argument("-q", "--quiet", action="store_true", help="no desktop notification")
+    f.add_argument("--backfill", type=int, default=0, metavar="N",
+                   help="one-off: newest N uploads per channel, any age, no per-run limit")
     sp.add_parser("status").set_defaults(fn=cmd_status)
     sp.add_parser("edit").set_defaults(fn=cmd_edit)
     a = p.parse_args()
