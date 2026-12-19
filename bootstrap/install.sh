@@ -314,9 +314,8 @@ sudo -u "$name" make install
 # set wallpaper
 sudo -u "$name" xwallpaper --zoom "/home/$name/.local/share/bg.png"
 
-# hardlink hosts file
-sudo -u "$name" chown -h "$name":"$name" "/home/$name/.local/share/hosts"
-sudo -u "$name" ln -f "/home/$name/.local/share/hosts" /etc/hosts
+# install the hosts blocklist as a root-owned copy
+install -m 644 -o root -g root "/home/$name/.local/share/hosts" /etc/hosts
 
 # update fonts
 fc-cache
