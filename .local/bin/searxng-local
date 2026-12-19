@@ -1,0 +1,6 @@
+#!/bin/sh
+# Local SearXNG on 127.0.0.1:8888 for agents (task 31). Does nothing if running.
+d="$HOME/.local/share/searxng"
+curl -s -o /dev/null --max-time 2 http://127.0.0.1:8888/healthz && exit 0
+SEARXNG_SETTINGS_PATH="$d/settings.yml" setsid -f "$d/venv/bin/python" -m searx.webapp \
+	>"$d/searxng.log" 2>&1
