@@ -18,12 +18,14 @@ fi
 # Find every publication object anywhere in the document, dedup by subdomain.
 jq -r '[.. | objects | select(has("subdomain") and .subdomain != null)]
   | unique_by(.subdomain) | .[]
-  | (if (.custom_domain // "") != "" then "https://\(.custom_domain)/feed"
+  | .subdomain + " " + (if (.custom_domain // "") != "" then "https://\(.custom_domain)/feed"
      else "https://\(.subdomain).substack.com/feed" end)
     + " \"" + ((.name // .subdomain) | gsub("\""; "")) + "\" substack"' "$json" |
-while IFS= read -r line; do
+while read -r sub line; do
     feed="${line%% *}"
-    if grep -qF "$feed" "$urls"; then
+    # also skip if it's already there under its old substack.com address
+    # (publications that later moved to a custom domain)
+    if grep -qF -e "$feed" -e "https://$sub.substack.com/feed" "$urls"; then
         printf 'skip (already present): %s\n' "$feed"
     else
         printf '%s\n' "$line" >> "$urls"

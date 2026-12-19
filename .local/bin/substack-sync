@@ -10,7 +10,9 @@ handle=$(cat "$dir/handle" 2>/dev/null) || {
 	echo "no handle: put your Substack handle in $dir/handle" >&2; exit 1; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 curl -sf --max-time 30 -A 'Mozilla/5.0' \
-	"https://substack.com/api/v1/user/$handle/public_profile" > "$tmp/profile.json"
+	"https://substack.com/api/v1/user/$handle/public_profile" > "$tmp/profile.json" || {
+	echo "could not fetch the profile for '$handle' (no such user, or Substack is down)" >&2
+	exit 1; }
 if ! jq -e '.subscriptions | length > 0' "$tmp/profile.json" >/dev/null; then
 	echo "profile for $handle lists no subscriptions (private, or wrong handle)" >&2
 	exit 1
