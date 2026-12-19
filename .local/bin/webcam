@@ -1,11 +1,12 @@
 #!/bin/sh
 # webcam [profile]  open a camera preview using ~/.config/webcam/<profile>.
 # webcam -l         list profiles.
+# Arguments after the profile go to mpv.
 # No profile: first available camera.
 dir="${XDG_CONFIG_HOME:-$HOME/.config}/webcam"
 case "$1" in -l|--list) ls "$dir"; exit 0 ;; esac
 
-p="$1"
+p="$1"; [ $# -gt 0 ] && shift
 if [ -z "$p" ]; then
 	p=builtin
 	DEV=; . "$dir/ext-tuned" 2>/dev/null && [ -e "$DEV" ] && p=ext-tuned
@@ -24,4 +25,4 @@ done
 exec mpv --untimed --no-cache --no-osc --profile=low-latency --title=webcam \
 	$MPVOPTS ${VF:+"--vf=lavfi=[$VF]"} \
 	--demuxer-lavf-o="input_format=mjpeg,video_size=$SIZE${FPS:+,framerate=$FPS}" \
-	"av://v4l2:$DEV"
+	"$@" "av://v4l2:$DEV"
