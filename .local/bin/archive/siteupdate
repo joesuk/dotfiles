@@ -1,0 +1,6 @@
+#!/bin/sh
+# Retired. Copy the current directory to the old Columbia cunix public_html.
+# The UNI lives in the untracked ~/.config/columbia-uni.
+uni="$(cat ~/.config/columbia-uni 2>/dev/null)"
+[ -n "$uni" ] || { echo "put your UNI in ~/.config/columbia-uni" >&2; exit 1; }
+sudo scp -r -O . "$uni@cunix.columbia.edu:public_html"

@@ -149,6 +149,7 @@ visual-studio-code-bin/
 
 # NYU NetID kept out of the public repo
 .config/nyu-netid
+.config/columbia-uni
 .ssh/config.d/
 
 # personal task notes

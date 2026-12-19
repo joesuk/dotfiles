@@ -80,7 +80,6 @@ alias \
 
 # other useful aliases
 alias \
-	siteupdate="sudo scp -r -O . js5338@cunix.columbia.edu:public_html" \
 	webcamf="webcam ext-raw" \
 	webcam5="webcam ext-tuned" \
 	webcam4="webcam builtin" \
