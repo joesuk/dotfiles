@@ -1,10 +1,12 @@
 #!/bin/sh
-# Run `ytsub sync` + `ytsub fetch` every YTSUB_INTERVAL seconds (default 3
-# hours) for as long as the X session lives (task 35). Started from xinitrc,
-# like mailsync-loop, so fetch's notify-send reaches dunst. Log:
-# ~/.local/share/ytsub/log
+# Run `ytsub sync` + `ytsub fetch` once a day, whenever the laptop happens to
+# be on (task 35): every hour, check whether the last successful run is more
+# than YTSUB_EVERY seconds old (default 1 day). Started from xinitrc, like
+# mailsync-loop, so fetch's notify-send reaches dunst.
+# Log: ~/.local/share/ytsub/log
 
-interval="${YTSUB_INTERVAL:-10800}"
+every="${YTSUB_EVERY:-86400}"
+stamp="${XDG_DATA_HOME:-$HOME/.local/share}/ytsub/last_run"
 
 # one loop per session
 pidof -x -o $$ -o %PPID ytsub-loop >/dev/null && exit 0
@@ -12,7 +14,12 @@ pidof -x -o $$ -o %PPID ytsub-loop >/dev/null && exit 0
 # let the network come up first
 sleep 300
 while :; do
-	ytsub sync >/dev/null 2>&1
-	ytsub fetch >/dev/null 2>&1
-	sleep "$interval"
+	last=$(stat -c %Y "$stamp" 2>/dev/null || echo 0)
+	if [ $(( $(date +%s) - last )) -ge "$every" ] &&
+		curl -s -o /dev/null --max-time 10 https://www.youtube.com/generate_204; then
+		ytsub sync >/dev/null 2>&1 &&
+			ytsub fetch >/dev/null 2>&1 &&
+			mkdir -p "${stamp%/*}" && touch "$stamp"
+	fi
+	sleep 3600
 done

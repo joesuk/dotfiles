@@ -1,15 +1,26 @@
 #!/usr/bin/python3 -I
-"""ytsub: auto-download new uploads from my YouTube subscriptions (task 35).
+"""ytsub: auto-download recent uploads from my YouTube subscriptions (task 35).
 
-  ytsub sync            refresh the channel list from my account (new channels
-                        are added as "none", unsubscribed ones are marked)
-  ytsub fetch [name]    download new uploads of every audio/video channel
-                        (or only channels whose name contains <name>)
-  ytsub status          enabled channels with file counts and sizes
+  ytsub sync            refresh the channel list from my account: removes
+                        unsubscribed channels, adds new ones (as audio)
+  ytsub fetch [name]    download recent uploads (or only channels whose name
+                        contains <name>), then enforce the storage limit
+  ytsub status          per-channel file counts and sizes, total vs limit
   ytsub edit            open the channel list in $EDITOR
 
-Channel list: ~/.config/ytsub/channels (format explained at its top).
-Run by ytsub-loop from xinitrc. Needs ytr (for sync) and yt-dlp.
+Channel list (default ~/dox/youtube_subscriptions.md), one channel per line:
+  Channel Name            audio (default)
+  Channel Name v          video
+  Channel Name x          skip
+  optional extras after the flag: q=  n=  min=  max=  keep=
+    q=    audio: low (~50 kbps) | med (~70-90) | high (~130, music)
+          video: max height, e.g. 480, 720, 1080
+    n=    newest uploads to look at per run (default 10)
+    min=  skip uploads shorter than N minutes
+    max=  skip uploads longer than N hours (overrides the global max_hours)
+    keep= keep only the newest N files of this channel
+Settings: ~/.config/ytsub/config, lines "key value" (see DEFAULTS below).
+Run once a day by ytsub-loop (started from xinitrc).
 """
 import argparse
 import fcntl
@@ -20,37 +31,27 @@ import shlex
 import subprocess
 import sys
 import time
-from datetime import date
+from datetime import date, timedelta
 
 HOME = os.path.expanduser("~")
-CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME", f"{HOME}/.config"), "ytsub", "channels")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", f"{HOME}/.config"), "ytsub", "config")
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME", f"{HOME}/.local/share"), "ytsub")
 AGENT_PROFILE = f"{HOME}/.mozilla/firefox/agent"
 AUDIO_Q = {"low": 56, "med": 96, "high": 999}
-DEFAULTS = {"video_dir": "~/dox/vids/yt", "audio_dir": "~/dox/audio/yt"}
-MODES = ("none", "audio", "video")
-
-HEADER = """\
-# ytsub channels: what to auto-download from each subscription.
-# One line per channel:   <channel id>  <mode>  [options]  # name
-#
-# mode:   none   don't download (default for new subscriptions)
-#         audio  audio only, saved as .opus
-#         video  video + audio, saved as .mkv
-# options (all optional, e.g. "audio q=high keep=20"):
-#   q=     audio: low  ~50 kbps opus, ~22 MB/hour, fine for talk   (default)
-#                 med  ~70-90 kbps opus
-#                 high ~130 kbps opus, for music
-#          video: max height: 360, 480, 720 (default), 1080, 1440, 2160
-#                 (prefers AV1, the smallest codec, then VP9/H.264)
-#   n=     look at the newest N uploads each run; also how far back the first
-#          run goes (default 3). Shorts and livestreams are never downloaded.
-#   keep=  keep only the newest N files of this channel, delete older ones
-#          (default: keep everything)
-#   min=   skip uploads shorter than N minutes (default 0)
-#
-# Folders (one subfolder per channel):
-"""
+DEFAULTS = {
+    "list": "~/dox/youtube_subscriptions.md",
+    "audio_dir": "~/dox/audio/yt",
+    "video_dir": "~/dox/vids/yt",
+    "days": "14",          # only uploads from the last N days
+    "max_hours": "3",      # skip uploads longer than this (long streams, marathons)
+    "max_gb": "10",        # total size of audio_dir + video_dir; oldest files deleted beyond it
+    "delete_after_days": "0",  # delete downloads older than N days (0 = never, only max_gb)
+    "audio_q": "low",
+    "video_q": "720",
+}
+FLAGS = {"v": "video", "video": "video", "a": "audio", "audio": "audio", "x": "none", "none": "none"}
+OPTS = ("q", "n", "min", "max", "keep")
+FILE_RE = re.compile(r"(\d{4}-\d{2}-\d{2}) .*\[[\w-]{11}\]\.(opus|mkv|webm|mp4|m4a)$")
 
 
 def expand(p):
@@ -65,83 +66,132 @@ def log(msg):
         f.write(line + "\n")
 
 
-# ---------- config ----------
-
-class Config:
-    def __init__(self, path):
-        self.path = path
-        self.settings = dict(DEFAULTS)
-        self.channels = []  # dicts: id, mode, opts, name, raw, line index
-        self.lines = []
-        if os.path.exists(path):
-            with open(path) as f:
-                self.lines = f.read().splitlines()
-        for i, line in enumerate(self.lines):
-            s = line.strip()
-            m = re.match(r"set\s+(\w+)\s+(.+)$", s)
-            if m:
-                self.settings[m.group(1)] = m.group(2).strip()
+def settings(path):
+    s = dict(DEFAULTS)
+    if os.path.exists(path):
+        for n, line in enumerate(open(path), 1):
+            line = line.split("#", 1)[0].strip()
+            if not line:
                 continue
-            if not s or s.startswith("#"):
-                continue
-            body, _, name = s.partition("#")
-            parts = body.split()
-            if not re.fullmatch(r"UC[\w-]{22}", parts[0]):
-                sys.exit(f"ytsub: {path}:{i + 1}: not a channel id: {parts[0]}")
-            mode = parts[1] if len(parts) > 1 else "none"
-            if mode not in MODES:
-                sys.exit(f"ytsub: {path}:{i + 1}: mode must be none/audio/video, got {mode}")
-            opts = {}
-            for o in parts[2:]:
-                k, eq, v = o.partition("=")
-                if not eq or k not in ("q", "n", "keep", "min"):
-                    sys.exit(f"ytsub: {path}:{i + 1}: unknown option {o}")
-                opts[k] = v
-            self.channels.append({"id": parts[0], "mode": mode, "opts": opts,
-                                  "name": name.strip() or parts[0], "line": i})
-
-    def save(self):
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        with open(self.path + ".tmp", "w") as f:
-            f.write("\n".join(self.lines) + "\n")
-        os.replace(self.path + ".tmp", self.path)
+            k, _, v = line.partition(" ")
+            if k not in DEFAULTS:
+                sys.exit(f"ytsub: {path}:{n}: unknown setting {k}")
+            s[k] = v.strip()
+    return s
 
 
-def chan_line(cid, mode, name):
-    return f"{cid}  {mode:<5}  # {name}"
+def write_atomic(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
 
 
-def subscriptions():
-    out = subprocess.run(["ytr", "subs", "--json"], capture_output=True, text=True)
-    if out.returncode:
-        sys.exit(f"ytsub: ytr subs failed: {out.stderr.strip()}")
-    subs = json.loads(out.stdout)
-    if not subs:
-        sys.exit("ytsub: ytr subs returned nothing (logged out of the agent Firefox?)")
-    return subs
+# ---------- channel list ----------
+
+def parse_line(line):
+    """'Name [flag] [k=v ...]' -> (name, mode, opts)."""
+    toks = line.split()
+    opts, mode = {}, "audio"
+    while toks:
+        t = toks[-1]
+        k, eq, v = t.partition("=")
+        if eq and k in OPTS:
+            opts[k] = v
+        elif t.lower() in FLAGS and len(toks) > 1:
+            mode = FLAGS[t.lower()]
+        else:
+            break
+        toks.pop()
+    return " ".join(toks), mode, opts
+
+
+def read_list(path):
+    out = []
+    for n, raw in enumerate(open(path), 1):
+        line = raw.rstrip("\n")
+        if not line.strip() or line.lstrip().startswith("#"):
+            out.append({"raw": line})
+            continue
+        name, mode, opts = parse_line(line)
+        out.append({"raw": line, "name": name, "mode": mode, "opts": opts, "lineno": n})
+    return out
+
+
+def subs_path():
+    return os.path.join(DATA, "subs.json")
+
+
+def load_subs():
+    try:
+        return json.load(open(subs_path()))
+    except (OSError, ValueError):
+        return []
+
+
+def norm(s):
+    return re.sub(r"\s+", " ", s).strip().casefold()
 
 
 def cmd_sync(a):
-    cfg = Config(a.config)
-    subs = subscriptions()
-    have = {c["id"]: c for c in cfg.channels}
-    ids = {s["id"] for s in subs}
-    if not cfg.lines:
-        cfg.lines = HEADER.splitlines() + [f"set {k} {v}" for k, v in DEFAULTS.items()] + [""]
-    added = [s for s in subs if s["id"] not in have]
-    for s in sorted(added, key=lambda s: s["name"].casefold()):
-        cfg.lines.append(chan_line(s["id"], "none", s["name"]))
-    gone = []
-    for c in cfg.channels:
-        if c["id"] not in ids:
-            cfg.lines[c["line"]] = f"# unsubscribed {date.today()}: {cfg.lines[c['line']]}"
-            gone.append(c["name"])
-    cfg.save()
-    if added:
-        log(f"sync: added {len(added)} as none: {', '.join(s['name'] for s in added)}")
+    s = settings(a.config)
+    lpath = expand(s["list"])
+    out = subprocess.run(["ytr", "subs", "--json"], capture_output=True, text=True)
+    if out.returncode:
+        sys.exit(f"ytsub: ytr subs failed: {out.stderr.strip()}")
+    subs = [{"id": x["id"], "name": x["name"].strip()} for x in json.loads(out.stdout)]
+    if not subs:
+        sys.exit("ytsub: ytr subs returned nothing (logged out of the agent Firefox?)")
+    old_name = {x["id"]: x["name"] for x in load_subs()}
+    by_name = {norm(x["name"]): x for x in subs}
+    renamed = {norm(old_name[x["id"]]): x["name"] for x in subs
+               if x["id"] in old_name and old_name[x["id"]] != x["name"]}
+    lines = read_list(lpath) if os.path.exists(lpath) else []
+    keep, seen, gone = [], set(), []
+    for e in lines:
+        if "name" not in e:
+            keep.append(e["raw"])
+            continue
+        key = norm(e["name"])
+        if key in renamed:  # channel renamed itself: keep my flags
+            new = renamed[key]
+            e["raw"] = e["raw"].replace(e["name"], new, 1)
+            log(f"sync: renamed {e['name']} -> {new}")
+            key = norm(new)
+        if key in by_name:
+            keep.append(e["raw"])
+            seen.add(key)
+        else:
+            gone.append(e["name"])
+    added = [x["name"] for x in subs if norm(x["name"]) not in seen]
+    keep += added
+    write_atomic(lpath, "\n".join(keep).rstrip("\n") + "\n")
+    write_atomic(subs_path(), json.dumps(subs, ensure_ascii=False, indent=1))
     if gone:
-        log(f"sync: unsubscribed, commented out: {', '.join(gone)}")
-    print(f"{len(subs)} subscriptions; {len(added)} added, {len(gone)} removed -> {a.config}")
+        log(f"sync: unsubscribed, removed from list: {', '.join(gone)}")
+    if added:
+        log(f"sync: new subscriptions added (audio): {', '.join(added)}")
+    print(f"{len(subs)} subscriptions; {len(added)} added, {len(gone)} removed -> {lpath}")
+
+
+def channels(s, quiet=False):
+    lpath = expand(s["list"])
+    if not os.path.exists(lpath):
+        sys.exit(f"ytsub: no channel list at {lpath}; run `ytsub sync`")
+    ids = {norm(x["name"]): x["id"] for x in load_subs()}
+    if not ids:
+        sys.exit("ytsub: no channel ids yet; run `ytsub sync`")
+    out = []
+    for e in read_list(lpath):
+        if "name" not in e:
+            continue
+        cid = ids.get(norm(e["name"]))
+        if not cid:
+            if not quiet:
+                log(f"{lpath}:{e['lineno']}: '{e['name']}' is not a current subscription (typo? run sync)")
+            continue
+        out.append({**e, "id": cid})
+    return out
 
 
 # ---------- fetch ----------
@@ -150,36 +200,49 @@ def folder_name(name):
     return re.sub(r'[/\\:*?"<>|\x00-\x1f]', "_", name).strip(" .") or "channel"
 
 
-def ytdlp_args(c, settings, archive):
-    mode, o = c["mode"], c["opts"]
-    base = expand(settings["audio_dir" if mode == "audio" else "video_dir"])
-    out = os.path.join(base, folder_name(c["name"]),
-                       "%(upload_date>%Y-%m-%d)s %(title).150B [%(id)s].%(ext)s")
-    filt = "!is_live & live_status!=is_upcoming & live_status!=post_live"
+def chan_folder(c, s):
+    return os.path.join(expand(s["audio_dir" if c["mode"] == "audio" else "video_dir"]),
+                        folder_name(c["name"]))
+
+
+def ytdlp_args(c, s, archive):
+    o = c["opts"]
+    cutoff = (date.today() - timedelta(days=int(s["days"]))).strftime("%Y%m%d")
+    out = os.path.join(chan_folder(c, s), "%(upload_date>%Y-%m-%d)s %(title).150B [%(id)s].%(ext)s")
+    max_s = int(float(o.get("max", s["max_hours"])) * 3600)
+    filt = (f"upload_date>={cutoff} & !is_live & live_status!=is_upcoming"
+            f" & duration & duration<={max_s}")
     if o.get("min"):
         filt += f" & duration>={int(float(o['min']) * 60)}"
     args = ["yt-dlp", "--ignore-config", "-i", "--no-warnings",
             f"https://www.youtube.com/channel/{c['id']}/videos",
-            "--playlist-end", str(int(o.get("n", 3))),
-            "--download-archive", archive, "--match-filter", filt,
+            "--playlist-end", str(int(o.get("n", 10))),
+            "--download-archive", archive,
+            "--match-filters", filt,
+            # the Videos tab is newest first: stop at the first upload older than the cutoff
+            "--break-match-filters", f"upload_date>=?{cutoff}",
             "--sleep-requests", "1", "--sleep-interval", "2",
             "--embed-metadata", "--embed-chapters", "-o", out,
             "--print", "after_move:filepath", "--no-simulate"]
-    if mode == "audio":
-        q = o.get("q", "low")
+    if c["mode"] == "audio":
+        q = o.get("q", s["audio_q"])
         if q not in AUDIO_Q:
             sys.exit(f"ytsub: {c['name']}: audio q must be low/med/high, got {q}")
         args += ["-f", "ba/b", "-S", f"lang,abr:{AUDIO_Q[q]},acodec:opus",
                  "-x", "--audio-format", "opus"]
     else:
-        h = int(o.get("q", 720))
+        h = int(o.get("q", s["video_q"]))
         args += ["-f", "bv*+ba/b", "-S", f"lang,res:{h},vcodec:av01,acodec:opus,abr:{AUDIO_Q['med']}",
                  "--merge-output-format", "mkv"]
-    return args, os.path.dirname(out)
+    return args
 
 
-def run_channel(c, settings, archive, dry):
-    args, folder = ytdlp_args(c, settings, archive)
+QUIET_ERRORS = ("members-only", "Join this channel", "Premieres in", "This live event",
+                "has not made this video available")
+
+
+def run_channel(c, s, archive, dry):
+    args = ytdlp_args(c, s, archive)
     if dry:
         print(shlex.join(args))
         return []
@@ -192,25 +255,55 @@ def run_channel(c, settings, archive, dry):
         break
     new = [l for l in p.stdout.splitlines() if l.strip()]
     for err in sorted({l for l in p.stderr.splitlines() if l.startswith("ERROR")}):
-        if "members-only" in err or "Join this channel" in err or "Premieres in" in err:
-            continue
-        log(f"{c['name']}: {err}")
+        if not any(q in err for q in QUIET_ERRORS):
+            log(f"{c['name']}: {err}")
     for f in new:
-        log(f"{c['name']}: new {os.path.basename(f)}")
-    prune(c, folder)
+        log(f"{c['name']}: new {os.path.basename(f)} ({os.path.getsize(f) / 1e6:.0f} MB)"
+            if os.path.exists(f) else f"{c['name']}: new {os.path.basename(f)}")
     return new
 
 
-def prune(c, folder):
-    keep = c["opts"].get("keep")
-    if not keep or keep == "all" or not os.path.isdir(folder):
-        return
-    files = sorted((f for f in os.listdir(folder)
-                    if re.match(r"\d{4}-\d{2}-\d{2} .*\[[\w-]{11}\]\.(opus|mkv|webm|mp4|m4a)$", f)),
-                   reverse=True)
-    for f in files[int(keep):]:
-        os.remove(os.path.join(folder, f))
-        log(f"{c['name']}: pruned {f} (keep={keep})")
+def media_files(s):
+    """All downloaded files under both dirs: (upload date, mtime, path, size)."""
+    out = []
+    for k in ("audio_dir", "video_dir"):
+        for root, _, fs in os.walk(expand(s[k])):
+            for f in fs:
+                m = FILE_RE.match(f)
+                if m:
+                    p = os.path.join(root, f)
+                    st = os.stat(p)
+                    out.append((m.group(1), st.st_mtime, p, st.st_size))
+    return sorted(out)
+
+
+def remove(p, why):
+    os.remove(p)
+    log(f"deleted {os.path.relpath(p, HOME)} ({why})")
+
+
+def prune(chans, s):
+    for c in chans:  # per-channel keep=
+        keep = c["opts"].get("keep")
+        folder = chan_folder(c, s)
+        if keep and os.path.isdir(folder):
+            fs = sorted((f for f in os.listdir(folder) if FILE_RE.match(f)), reverse=True)
+            for f in fs[int(keep):]:
+                remove(os.path.join(folder, f), f"keep={keep}")
+    days = int(s["delete_after_days"])
+    if days:
+        cutoff = (date.today() - timedelta(days=days)).isoformat()
+        for d, _, p, _ in media_files(s):
+            if d < cutoff:
+                remove(p, f"older than {days} days")
+    limit = float(s["max_gb"]) * 1e9
+    files = media_files(s)
+    total = sum(f[3] for f in files)
+    for d, _, p, size in files:  # oldest upload first
+        if total <= limit:
+            break
+        remove(p, f"over {s['max_gb']} GB")
+        total -= size
 
 
 def notify(msg):
@@ -222,13 +315,12 @@ def notify(msg):
 
 
 def cmd_fetch(a):
-    cfg = Config(a.config)
-    chans = [c for c in cfg.channels if c["mode"] != "none"]
+    s = settings(a.config)
+    chans = [c for c in channels(s) if c["mode"] != "none"]
     if a.name:
         chans = [c for c in chans if a.name.casefold() in c["name"].casefold()]
     if not chans:
-        print("ytsub: no audio/video channels to fetch (set some in `ytsub edit`)", file=sys.stderr)
-        return
+        sys.exit("ytsub: no channels to fetch")
     os.makedirs(DATA, exist_ok=True)
     lock = open(os.path.join(DATA, "lock"), "w")
     try:
@@ -238,47 +330,52 @@ def cmd_fetch(a):
     archive = os.path.join(DATA, "archive.txt")
     got = {}
     for c in chans:
-        new = run_channel(c, cfg.settings, archive, a.dry_run)
+        new = run_channel(c, s, archive, a.dry_run)
         if new:
             got[c["name"]] = len(new)
+    if a.dry_run:
+        return
+    prune(chans, s)
+    total = sum(f[3] for f in media_files(s)) / 1e9
+    msg = f"{sum(got.values())} new from {len(got)} of {len(chans)} channels; {total:.1f}/{s['max_gb']} GB"
+    log(f"fetch: {msg}")
     if got and not a.quiet:
-        notify(", ".join(f"{n} ({k})" if k > 1 else n for n, k in got.items()))
-    if not a.dry_run:
-        print(f"{sum(got.values())} new from {len(got)} of {len(chans)} channels", file=sys.stderr)
-
-
-def size(path):
-    return sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(path) for f in fs)
+        notify(", ".join(f"{n} ({k})" if k > 1 else n for n, k in got.items()) + f"\n{total:.1f}/{s['max_gb']} GB")
 
 
 def cmd_status(a):
-    cfg = Config(a.config)
-    n = {m: 0 for m in MODES}
-    for c in cfg.channels:
+    s = settings(a.config)
+    n = {"audio": 0, "video": 0, "none": 0}
+    for c in channels(s):
         n[c["mode"]] += 1
         if c["mode"] == "none":
             continue
-        folder = os.path.join(expand(cfg.settings[f"{c['mode']}_dir"]), folder_name(c["name"]))
-        files = [f for f in os.listdir(folder) if not f.endswith(".part")] if os.path.isdir(folder) else []
+        folder = chan_folder(c, s)
+        fs = [os.path.join(folder, f) for f in os.listdir(folder) if FILE_RE.match(f)] \
+            if os.path.isdir(folder) else []
+        mb = sum(os.path.getsize(f) for f in fs) / 1e6
         opts = " ".join(f"{k}={v}" for k, v in c["opts"].items())
-        print(f"{c['mode']:<5} {opts:<20} {len(files):>4} files {size(folder) / 1e6 if files else 0:>8.0f} MB  {c['name']}")
-    print(f"\n{n['audio']} audio, {n['video']} video, {n['none']} none")
-    for k in ("audio_dir", "video_dir"):
-        d = expand(cfg.settings[k])
-        print(f"{k}: {d} ({size(d) / 1e9:.1f} GB)" if os.path.isdir(d) else f"{k}: {d} (empty)")
+        print(f"{c['mode']:<5} {opts:<14} {len(fs):>3} files {mb:>7.0f} MB  {c['name']}")
+    total = sum(f[3] for f in media_files(s)) / 1e9
+    print(f"\n{n['audio']} audio, {n['video']} video, {n['none']} skipped; "
+          f"{total:.2f} of {s['max_gb']} GB used; uploads from the last {s['days']} days, "
+          f"max {s['max_hours']} h each")
+    stamp = os.path.join(DATA, "last_run")
+    if os.path.exists(stamp):
+        print(f"last daily run: {time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(stamp)))}")
 
 
 def cmd_edit(a):
-    if not os.path.exists(a.config):
-        cmd_sync(a)
-    os.execvp(os.environ.get("EDITOR", "vi"), [os.environ.get("EDITOR", "vi"), a.config])
+    s = settings(a.config)
+    ed = os.environ.get("EDITOR", "vi")
+    os.execvp(ed, [ed, expand(s["list"])])
 
 
 def main():
     p = argparse.ArgumentParser(prog="ytsub", description=__doc__.split("\n")[0],
                                 formatter_class=argparse.RawDescriptionHelpFormatter,
                                 epilog="\n".join(__doc__.split("\n")[2:]))
-    p.add_argument("--config", default=CONFIG, help=argparse.SUPPRESS)
+    p.add_argument("--config", default=CONF, help=argparse.SUPPRESS)
     sp = p.add_subparsers(dest="cmd", required=True)
     sp.add_parser("sync").set_defaults(fn=cmd_sync)
     f = sp.add_parser("fetch")
