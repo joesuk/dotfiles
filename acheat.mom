@@ -174,8 +174,6 @@ There are nine tags, active tags are highlighted in the top left.
 .ITEM
 \f(CWMod+F4\fP \(en pulsemixer (audio control)
 .ITEM
-\f(CWMod+F5\fP \(en Toggle X colorscheme (\f(CWtogglexcolors\fP)
-.ITEM
 \f(CWMod+Shift+F5\fP \(en Toggle redshift (warm screen tint)
 .ITEM
 \f(CWMod+F6\fP \(en Transmission torrent client (not installed by default)

@@ -35,6 +35,7 @@ Alt+k/j              Scroll history line up/down
 Alt+u/d              Scroll history half page
 Shift+PgUp/PgDn      Scroll history a page
 Alt+c / Alt+v        Copy / paste
+Alt+Shift+L          Toggle light mode
 
 [tmux: Ctrl+b then]
 |/%               Split side by side
@@ -60,7 +61,6 @@ r                    Reload tmux.conf
 [System]
 Mod+F3               Select display
 Mod+Shift+F3         Screenshot
-Mod+F5               Toggle X colorscheme
 Mod+Shift+F5         Toggle redshift
 Mod+F6               Transmission
 Mod+F7               Toggle transmission daemon
