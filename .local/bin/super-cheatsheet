@@ -7,7 +7,6 @@ so the window manager's bindings are unaffected. The overlay is an
 override-redirect window, so the window manager does not manage or focus it.
 """
 import ctypes
-import json
 import os
 import re
 import signal
@@ -43,19 +42,35 @@ def super_keycodes():
     return {133, 134}
 
 
-def colors():
-    c = {"bg": "#1d2021", "fg": "#ebdbb2", "key": "#fabd2f", "head": "#83a598", "dim": "#665c54"}
-    try:
-        with open(os.path.expanduser("~/.cache/wal/colors.json")) as f:
-            wal = json.load(f)
-        c["bg"] = wal["special"]["background"]
-        c["fg"] = wal["special"]["foreground"]
-        c["key"] = wal["colors"]["color3"]
-        c["head"] = wal["colors"]["color4"]
-        c["dim"] = wal["colors"]["color8"]
-    except (OSError, KeyError, ValueError):
-        pass
-    return c
+# Windows 95/98 palette, same as the dwm bar (~/.local/src/dwm/config.h)
+FACE, HILIGHT, LIGHT, SHADOW, DARK = "#c0c0c0", "#ffffff", "#dfdfdf", "#808080", "#000000"
+
+# Lines are 2px because the screen is 2x (Xft.dpi 192); fonts scale on their own.
+CSS = f"""
+#outer {{
+    background-color: {FACE};
+    border-style: solid; border-width: 2px;
+    border-color: {LIGHT} {DARK} {DARK} {LIGHT};
+    box-shadow: inset 2px 2px 0 {HILIGHT}, inset -2px -2px 0 {SHADOW};
+    padding: 6px;
+}}
+label {{ color: {DARK}; font-family: "Noto Sans"; font-size: 9pt; }}
+#body {{ padding: 6px; }}
+frame > border {{
+    border-style: solid; border-width: 2px; border-radius: 0;
+    border-color: {SHADOW} {HILIGHT} {HILIGHT} {SHADOW};
+    box-shadow: inset 2px 2px 0 {HILIGHT}, inset -2px -2px 0 {SHADOW};
+}}
+frame > label {{ padding: 0 6px; }}
+.group {{ padding: 6px 12px 10px 12px; }}
+.key {{
+    background-color: {FACE};
+    font-family: "DejaVu Sans Mono"; font-size: 8pt;
+    padding: 0 6px;
+    border-style: solid; border-width: 2px;
+    border-color: {HILIGHT} {SHADOW} {SHADOW} {HILIGHT};
+}}
+"""
 
 
 def parse_sheet():
@@ -101,16 +116,8 @@ class Sheet:
         self.win = None
         self.mtime = None
         self.geom = None
-        c = colors()
-        css = f"""
-        window {{ background-color: {c['bg']}; }}
-        #frame {{ border: 2px solid {c['head']}; padding: 18px 22px; }}
-        label {{ color: {c['fg']}; font-family: monospace; font-size: 10pt; }}
-        .key {{ color: {c['key']}; font-weight: bold; }}
-        .head {{ color: {c['head']}; font-weight: bold; font-size: 11pt; }}
-        """
         provider = Gtk.CssProvider()
-        provider.load_from_data(css.encode())
+        provider.load_from_data(CSS.encode())
         Gtk.StyleContext.add_provider_for_screen(
             Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         )
@@ -124,33 +131,33 @@ class Sheet:
     def build(self, sections, ncols):
         win = Gtk.Window(type=Gtk.WindowType.POPUP)
         win.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
-        frame = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=36)
-        frame.set_name("frame")
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        outer.set_name("outer")
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        body.set_name("body")
         for column in split_columns(sections, ncols):
-            grid = Gtk.Grid(column_spacing=14, row_spacing=1)
-            grid.set_valign(Gtk.Align.START)
-            row = 0
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            col.set_valign(Gtk.Align.START)
             for title, binds in column:
-                head = Gtk.Label(label=title, xalign=0)
-                head.get_style_context().add_class("head")
-                if row:
-                    head.set_margin_top(12)
-                head.set_margin_bottom(3)
-                grid.attach(head, 0, row, 2, 1)
-                row += 1
-                for keys, desc in binds:
+                frame = Gtk.Frame(label=title)
+                grid = Gtk.Grid(column_spacing=10, row_spacing=4)
+                grid.get_style_context().add_class("group")
+                for row, (keys, desc) in enumerate(binds):
                     k = Gtk.Label(label=keys, xalign=0)
                     k.get_style_context().add_class("key")
+                    k.set_halign(Gtk.Align.START)
                     d = Gtk.Label(label=desc, xalign=0)
                     d.set_ellipsize(Pango.EllipsizeMode.END)
                     d.set_width_chars(min(len(desc), 44))
                     d.set_max_width_chars(44)
                     grid.attach(k, 0, row, 1, 1)
                     grid.attach(d, 1, row, 1, 1)
-                    row += 1
-            frame.pack_start(grid, False, False, 0)
-        win.add(frame)
-        frame.show_all()
+                frame.add(grid)
+                col.pack_start(frame, False, False, 0)
+            body.pack_start(col, False, False, 0)
+        outer.pack_start(body, True, True, 0)
+        win.add(outer)
+        outer.show_all()
         return win
 
     def rebuild(self, geom):
