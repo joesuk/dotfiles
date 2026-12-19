@@ -1,0 +1,366 @@
+#!/usr/bin/python3 -I
+"""rdt: read Reddit as text without Reddit's API (task 29).
+
+Reading uses Arctic Shift (arctic-shift.photon-reddit.com, a public Reddit
+archive kept current within about a day). Sitewide discovery uses Codex's web
+search (`codex --search exec`), because Claude's search can't return reddit.com
+and Reddit's own API needs an approved app.
+Scores and comment counts are snapshots taken when Arctic Shift archived the
+item, so recent posts show low numbers. Threads are cached in ~/.cache/rdt.
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+API = "https://arctic-shift.photon-reddit.com/api"
+UA = "rdt/0.1 (personal read-only research script)"
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "rdt")
+SLEEP = 1.0
+CODEX = shutil.which("codex") or os.path.expanduser("~/.local/bin/codex")
+_last = 0.0
+
+
+def die(msg):
+    sys.exit(f"rdt: {msg}")
+
+
+def note(msg):
+    print(f"rdt: {msg}", file=sys.stderr)
+
+
+# ---------- http / cache ----------
+
+def api(path, **params):
+    """GET an Arctic Shift endpoint, politely, retrying its 'slow down' timeouts."""
+    global _last
+    params = {k: v for k, v in params.items() if v not in (None, "", False)}
+    url = f"{API}/{path}?{urllib.parse.urlencode(params)}"
+    for attempt in range(5):
+        wait = _last + SLEEP - time.time()
+        if wait > 0:
+            time.sleep(wait)
+        reset = None
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                body = json.loads(r.read())
+            err = body.get("error")
+        except urllib.error.HTTPError as e:
+            reset = e.headers.get("x-ratelimit-reset")
+            try:
+                err = json.loads(e.read()).get("error") or f"HTTP {e.code}"
+            except ValueError:
+                err = f"HTTP {e.code}"
+            retryable = e.code in (429, 500, 502, 503, 504, 522) or \
+                re.search(r"timeout|slow down|too many", err, re.I)
+            if not retryable:
+                die(f"Arctic Shift: {err} ({url})")
+            body = None
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            err, body = str(e), None
+        finally:
+            _last = time.time()
+        if body is not None and not err:
+            return body.get("data")
+        if attempt < 4:
+            # rate limited: wait for the window to reset; server timeouts: back off
+            delay = min(int(reset) + 1, 70) if reset and "many" in err.lower() else 5 * 2 ** attempt
+            note(f"Arctic Shift: {err}; retrying in {delay} s")
+            time.sleep(delay)
+    die(f"Arctic Shift kept failing: {err}. Narrow the date range (--after/--before) or try later.")
+
+
+def cache_get(name, ttl):
+    p = os.path.join(CACHE, name)
+    try:
+        if time.time() - os.path.getmtime(p) < ttl:
+            return json.load(open(p))
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def cache_put(name, data):
+    os.makedirs(CACHE, exist_ok=True)
+    p = os.path.join(CACHE, name)
+    with open(p + ".tmp", "w") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(p + ".tmp", p)
+
+
+# ---------- formatting ----------
+
+def day(ts):
+    return datetime.fromtimestamp(ts or 0, timezone.utc).strftime("%Y-%m-%d") if ts else "?"
+
+
+def wrap(text, pre, width=100):
+    out = []
+    for line in (text or "").replace("&amp;", "&").replace("&gt;", ">").replace("&lt;", "<").splitlines():
+        out += textwrap.wrap(line, width, initial_indent=pre, subsequent_indent=pre) or [pre.rstrip()]
+    while out and not out[-1].strip():
+        out.pop()
+    return "\n".join(out)
+
+
+def link(p):
+    return f"https://www.reddit.com{p['permalink']}" if p.get("permalink") else \
+        f"https://www.reddit.com/comments/{p.get('id')}"
+
+
+def post_line(n, p, snippet=0):
+    s = f"{n}. {p.get('title')}\n   r/{p.get('subreddit')} · u/{p.get('author')} · {day(p.get('created_utc'))}" \
+        f" · {p.get('score', '?')} pts · {p.get('num_comments', '?')} comments\n   {link(p)}"
+    body = (p.get("selftext") or "").strip()
+    if snippet and body and body not in ("[removed]", "[deleted]"):
+        s += "\n   " + re.sub(r"\s+", " ", body)[:snippet]
+    return s
+
+
+def comment_line(c, snippet=400):
+    body = re.sub(r"\s+", " ", c.get("body") or "")
+    tail = "…" if len(body) > snippet else ""
+    return (f"[{c.get('score', '?')} pts] u/{c.get('author')} · {day(c.get('created_utc'))} · "
+            f"https://www.reddit.com/comments/{str(c.get('link_id', '')).removeprefix('t3_')}/_/{c.get('id')}\n"
+            f"   {body[:snippet]}{tail}")
+
+
+# ---------- ids / dates ----------
+
+def thread_id(s):
+    m = re.search(r"/comments/([a-z0-9]+)", s) or re.search(r"redd\.it/([a-z0-9]+)", s)
+    if m:
+        return m.group(1)
+    s = s.removeprefix("t3_")
+    if re.fullmatch(r"[a-z0-9]{5,10}", s):
+        return s
+    die(f"not a Reddit thread URL or id: {s}")
+
+
+def when(s):
+    """Accept YYYY-MM-DD, YYYY-MM, or relative like 30d / 6m / 1y."""
+    if not s:
+        return None
+    m = re.fullmatch(r"(\d+)([dmy])", s)
+    if m:
+        n, u = int(m.group(1)), m.group(2)
+        return int(time.time() - n * {"d": 86400, "m": 30 * 86400, "y": 365 * 86400}[u])
+    if re.fullmatch(r"\d{4}-\d{2}", s):
+        s += "-01"
+    return s
+
+
+# ---------- commands ----------
+
+def get_thread(tid):
+    cached = cache_get(f"t3_{tid}.json", 6 * 3600)
+    if cached:
+        age = time.time() - (cached["post"].get("created_utc") or 0)
+        if age > 14 * 86400 or time.time() - cached["fetched"] < 3600:
+            return cached
+    posts = api("posts/ids", ids=tid)
+    if not posts:
+        die(f"thread {tid} not found in Arctic Shift (too new, or removed before archiving?)")
+    tree = api("comments/tree", link_id=tid, limit=25000) or []
+    data = {"post": posts[0], "comments": tree, "fetched": time.time()}
+    cache_put(f"t3_{tid}.json", data)
+    return data
+
+
+def walk(nodes, depth, out, sort, maxdepth):
+    items = []
+    more = 0
+    for n in nodes:
+        if n.get("kind") == "more":
+            more += len((n.get("data") or {}).get("children") or [])
+            continue
+        items.append(n.get("data", n))
+    if sort == "top":
+        items.sort(key=lambda c: -(c.get("score") or 0))
+    elif sort == "new":
+        items.sort(key=lambda c: -(c.get("created_utc") or 0))
+    else:
+        items.sort(key=lambda c: c.get("created_utc") or 0)
+    pre = "    " * depth
+    for c in items:
+        out.append(f"{pre}[{c.get('score', '?')} pts] u/{c.get('author')} · {day(c.get('created_utc'))}")
+        out.append(wrap(c.get("body"), pre + "  "))
+        reps = c.get("replies")
+        kids = reps.get("data", {}).get("children", []) if isinstance(reps, dict) else []
+        if kids:
+            if depth + 1 >= maxdepth:
+                out.append(f"{pre}    ({len(kids)} deeper replies not shown)")
+            else:
+                walk(kids, depth + 1, out, sort, maxdepth)
+    if more:
+        out.append(f"{pre}({more} more comments not in the archive)")
+
+
+def count(nodes):
+    n = 0
+    for x in nodes:
+        d = x.get("data", x)
+        if x.get("kind") == "more":
+            continue
+        n += 1
+        reps = d.get("replies")
+        if isinstance(reps, dict):
+            n += count(reps.get("data", {}).get("children", []))
+    return n
+
+
+def cmd_thread(a):
+    t = get_thread(thread_id(a.thread))
+    if a.json:
+        return print(json.dumps(t, ensure_ascii=False))
+    p = t["post"]
+    print(p.get("title"))
+    print(f"r/{p.get('subreddit')} · u/{p.get('author')} · {day(p.get('created_utc'))} · "
+          f"{p.get('score', '?')} pts · {p.get('num_comments', '?')} comments (archived: {count(t['comments'])})")
+    print(link(p))
+    if p.get("url") and "reddit.com" not in p["url"] and "redd.it" not in p["url"]:
+        print(f"link: {p['url']}")
+    if (p.get("selftext") or "").strip():
+        print()
+        print(wrap(p["selftext"], ""))
+    print("\nComments:" if t["comments"] else "\n(no comments archived)")
+    out = []
+    walk(t["comments"], 0, out, a.sort, a.depth)
+    print("\n".join(out))
+
+
+def cmd_comments(a):
+    if not (a.sub or a.author):
+        die("comment search needs --sub or --author (Arctic Shift has no sitewide text search)")
+    data = api("comments/search", subreddit=a.sub, author=a.author, body=a.text, link_id=None,
+               after=when(a.after), before=when(a.before), limit=min(a.n, 100), sort="desc")
+    if a.json:
+        return print(json.dumps(data, ensure_ascii=False, indent=1))
+    for c in data or []:
+        print(comment_line(c, a.chars))
+        print()
+    note(f"{len(data or [])} comments (newest first)")
+
+
+def cmd_posts(a):
+    if not (a.sub or a.author):
+        die("post listing needs --sub or --author")
+    grep = re.compile(a.grep, re.I) if a.grep else None
+    found, seen, before = [], 0, when(a.before)
+    while (a.top or len(found) < a.n) and seen < a.scan:
+        page = api("posts/search", subreddit=a.sub, author=a.author, after=when(a.after),
+                   before=before, limit=100, sort="desc") or []
+        if not page:
+            break
+        seen += len(page)
+        for p in page:
+            if not grep or grep.search(p.get("title") or "") or grep.search(p.get("selftext") or ""):
+                found.append(p)
+        before = page[-1]["created_utc"]
+        if len(page) < 100:
+            break
+    if a.top:
+        found.sort(key=lambda p: -(p.get("num_comments") or 0))
+    found = found[:a.n]
+    if a.json:
+        return print(json.dumps(found, ensure_ascii=False, indent=1))
+    for n, p in enumerate(found, 1):
+        print(post_line(n, p, a.chars))
+        print()
+    note(f"{len(found)} posts shown, {seen} scanned" + (f" for /{a.grep}/" if grep else ""))
+
+
+def cmd_find(a):
+    key = re.sub(r"\W+", "_", f"{a.sub or 'all'}_{a.query}".lower())[:150] + f"_{a.n}.json"
+    hits = cache_get(f"find_{key}", 86400)
+    if hits is None:
+        where = f"site:reddit.com/r/{a.sub}" if a.sub else "site:reddit.com"
+        prompt = (f"Use web search only, no shell. Find Reddit threads about: {a.query}. "
+                  f"Search {where} with 2-4 query variations. Output ONLY lines of the form "
+                  f"'<reddit thread URL> | <thread title>', up to {a.n} unique threads (URLs "
+                  f"containing /comments/), most relevant first. No other text.")
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "out.txt")
+            try:
+                subprocess.run([CODEX, "--search", "exec", "--skip-git-repo-check", "--ephemeral",
+                                "-s", "read-only", "-C", d, "-o", out, prompt],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=240)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                die(f"codex search failed: {e}")
+            text = open(out).read() if os.path.exists(out) else ""
+        hits, ids = [], set()
+        for line in text.splitlines():
+            m = re.search(r"https?://(?:www\.|old\.)?reddit\.com/r/\w+/comments/([a-z0-9]+)\S*", line)
+            if m and m.group(1) not in ids:
+                ids.add(m.group(1))
+                title = line.split("|", 1)[1].strip() if "|" in line else ""
+                hits.append({"id": m.group(1), "url": m.group(0).rstrip(").,"), "title": title})
+        if not hits:
+            die("codex search found no Reddit threads (or codex is unavailable)")
+        cache_put(f"find_{key}", hits)
+    if a.json:
+        return print(json.dumps(hits, ensure_ascii=False, indent=1))
+    for n, h in enumerate(hits, 1):
+        print(f"{n}. {h['title']}\n   {h['url']}")
+    note(f"{len(hits)} threads; read one with `rdt thread <url>`")
+
+
+def main():
+    p = argparse.ArgumentParser(prog="rdt", description=__doc__.split("\n")[0])
+    sp = p.add_subparsers(dest="cmd", required=True)
+
+    def sub(name, fn, help):
+        s = sp.add_parser(name, help=help)
+        s.set_defaults(fn=fn)
+        s.add_argument("--json", action="store_true", help="raw JSON")
+        return s
+
+    s = sub("find", cmd_find, "find threads sitewide (Codex web search, ~20 s)")
+    s.add_argument("query")
+    s.add_argument("--sub", help="limit to one subreddit")
+    s.add_argument("-n", type=int, default=15)
+    s = sub("thread", cmd_thread, "a thread with its full comment tree")
+    s.add_argument("thread", help="thread URL or id")
+    s.add_argument("--sort", choices=("top", "new", "old"), default="top")
+    s.add_argument("--depth", type=int, default=8, help="max reply depth shown")
+    s = sub("comments", cmd_comments, "search comment text in a subreddit (or by author)")
+    s.add_argument("text", nargs="?", default="")
+    s.add_argument("--sub")
+    s.add_argument("--author")
+    s.add_argument("--after", help="YYYY-MM-DD, YYYY-MM or 30d/6m/1y")
+    s.add_argument("--before")
+    s.add_argument("-n", type=int, default=50)
+    s.add_argument("--chars", type=int, default=400, help="characters of each comment")
+    s = sub("posts", cmd_posts, "posts in a subreddit (or by author) by date, optional regex filter")
+    s.add_argument("--sub")
+    s.add_argument("--author")
+    s.add_argument("--grep", help="regex on title + body (case-insensitive)")
+    s.add_argument("--after")
+    s.add_argument("--before")
+    s.add_argument("-n", type=int, default=30)
+    s.add_argument("--scan", type=int, default=1000, help="max posts to scan with --grep")
+    s.add_argument("--top", action="store_true", help="scan everything (up to --scan), order by comment count")
+    s.add_argument("--chars", type=int, default=200, help="characters of body snippet")
+    a = p.parse_args()
+    try:
+        a.fn(a)
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    except KeyboardInterrupt:
+        sys.exit(130)
+
+
+if __name__ == "__main__":
+    main()

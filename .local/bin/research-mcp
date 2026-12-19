@@ -1,8 +1,9 @@
 #!/usr/bin/python3 -I
 """research-mcp: one MCP server (stdio) for agent research tools (task 30a).
 
-For now it exposes YouTube through `ytr` (search, info, transcripts,
-comments, channel listings). Reddit (task 29) and web search go here later.
+Exposes YouTube through `ytr` (search, info, transcripts, comments, channel
+listings) and Reddit through `rdt` (Codex-search discovery, Arctic Shift
+threads/comment search/post listings). Web search goes here later.
 No dependencies: speaks MCP's newline-delimited JSON-RPC directly.
 Registered in Claude Code (`claude mcp add -s user research ...`) and Codex
 (~/.codex/config.toml [mcp_servers.research]).
@@ -16,6 +17,7 @@ VERSION = "0.1.0"
 MAX_CHARS = 60000  # per response; longer output is paged with offset
 TIMEOUT = 600
 YTR = os.path.expanduser("~/.local/bin/ytr")  # MCP clients may not have ~/.local/bin on PATH
+RDT = os.path.expanduser("~/.local/bin/rdt")
 
 PAGING = {
     "offset": {"type": "integer", "minimum": 0, "default": 0,
@@ -98,6 +100,78 @@ TOOLS = [
         + (["--dates"] if a.get("dates") else []),
     },
 ]
+SUB = {"type": "string", "description": "Subreddit name without r/."}
+DATE = {"type": "string", "description": "YYYY-MM-DD, YYYY-MM, or relative: 30d, 6m, 1y."}
+
+
+def opt(a, key, flag):
+    return [flag, str(a[key])] if a.get(key) not in (None, "") else []
+
+
+TOOLS += [
+    {
+        "name": "reddit_find",
+        "description": "Find Reddit threads anywhere on Reddit for a topic (web search via Codex, "
+                       "~20 s, cached a day). Returns thread titles + URLs; then read them with "
+                       "reddit_thread. Use this first: Claude's own web search cannot return reddit.com.",
+        "inputSchema": {"type": "object", "required": ["query"], "properties": {
+            "query": {"type": "string"},
+            "subreddit": SUB,
+            "n": {"type": "integer", "minimum": 1, "maximum": 30, "default": 15},
+            **PAGING}},
+        "bin": RDT,
+        "argv": lambda a: ["find", a["query"], "-n", str(a.get("n", 15))] + opt(a, "subreddit", "--sub"),
+    },
+    {
+        "name": "reddit_thread",
+        "description": "A Reddit thread: post text plus the full comment tree (indented replies, "
+                       "scores, dates), from the Arctic Shift archive. Scores are snapshots from "
+                       "archiving time. Very new threads (< ~1 day) may be missing.",
+        "inputSchema": {"type": "object", "required": ["thread"], "properties": {
+            "thread": {"type": "string", "description": "Thread URL or id."},
+            "sort": {"type": "string", "enum": ["top", "new", "old"], "default": "top"},
+            "depth": {"type": "integer", "minimum": 1, "maximum": 50, "default": 8},
+            **PAGING}},
+        "bin": RDT,
+        "argv": lambda a: ["thread", a["thread"], "--sort", a.get("sort", "top"),
+                           "--depth", str(a.get("depth", 8))],
+    },
+    {
+        "name": "reddit_search_comments",
+        "description": "Full-text search of comment bodies within one subreddit (or by one author), "
+                       "newest first, with links to each comment. Finds what people said even when "
+                       "thread titles don't mention it. Needs subreddit or author.",
+        "inputSchema": {"type": "object", "required": ["text"], "properties": {
+            "text": {"type": "string"},
+            "subreddit": SUB,
+            "author": {"type": "string"},
+            "after": DATE, "before": DATE,
+            "n": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
+            **PAGING}},
+        "bin": RDT,
+        "argv": lambda a: ["comments", a["text"], "-n", str(a.get("n", 50))] + opt(a, "subreddit", "--sub")
+        + opt(a, "author", "--author") + opt(a, "after", "--after") + opt(a, "before", "--before"),
+    },
+    {
+        "name": "reddit_posts",
+        "description": "Posts in a subreddit (or by an author) in a date range, newest first, with "
+                       "an optional case-insensitive regex on title + body; most_discussed=true "
+                       "scans up to 1000 posts and orders by comment count. Good for 'posts about X "
+                       "in r/Y between dates'.",
+        "inputSchema": {"type": "object", "properties": {
+            "subreddit": SUB,
+            "author": {"type": "string"},
+            "regex": {"type": "string", "description": "e.g. 'heart rate|\\brhr\\b'"},
+            "after": DATE, "before": DATE,
+            "most_discussed": {"type": "boolean", "default": False},
+            "n": {"type": "integer", "minimum": 1, "maximum": 200, "default": 30},
+            **PAGING}},
+        "bin": RDT,
+        "argv": lambda a: ["posts", "-n", str(a.get("n", 30))] + opt(a, "subreddit", "--sub")
+        + opt(a, "author", "--author") + opt(a, "regex", "--grep") + opt(a, "after", "--after")
+        + opt(a, "before", "--before") + (["--top"] if a.get("most_discussed") else []),
+    },
+]
 BY_NAME = {t["name"]: t for t in TOOLS}
 
 
@@ -106,7 +180,7 @@ def call_tool(name, args):
     if not t:
         return f"unknown tool {name}", True
     try:
-        p = subprocess.run([YTR] + t["argv"](args), capture_output=True, text=True,
+        p = subprocess.run([t.get("bin", YTR)] + t["argv"](args), capture_output=True, text=True,
                            timeout=TIMEOUT, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return f"ytr timed out after {TIMEOUT} s", True
@@ -154,11 +228,14 @@ def main():
                         "serverInfo": {"name": "research", "version": VERSION},
                         "instructions": "Read-only research tools. YouTube: youtube_search to find "
                                         "videos, youtube_read for metadata + transcript, "
-                                        "youtube_comments for discussion. Results are cached locally."})
+                                        "youtube_comments for discussion. Reddit: reddit_find to "
+                                        "discover threads, reddit_thread to read one, "
+                                        "reddit_search_comments / reddit_posts inside a subreddit. "
+                                        "Results are cached locally."})
         elif method == "ping":
             reply(id_, {})
         elif method == "tools/list":
-            reply(id_, {"tools": [{k: v for k, v in t.items() if k != "argv"} for t in TOOLS]})
+            reply(id_, {"tools": [{k: v for k, v in t.items() if k not in ("argv", "bin")} for t in TOOLS]})
         elif method == "tools/call":
             text, err = call_tool(params.get("name"), params.get("arguments") or {})
             reply(id_, {"content": [{"type": "text", "text": text}], "isError": err})
