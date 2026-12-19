@@ -7,34 +7,22 @@
 
 [Windows]
 Mod+J/K              Move window down/up the stack
-Mod+v                Jump to master window
-Mod+z/x              Increase/decrease gaps
-Mod+a                Toggle gaps
 Mod+A                Reset gaps
 Ctrl+;               Clipboard history
 
 [Layouts]
-Mod+T                Bottom stack
-Mod+F                Floating
-Mod+Y                Dwindle
 Mod+i                Centered master
 Mod+I                Centered floating master
 
 [Programs]
 Mod+R                htop
-Mod+E                abook
-Mod+m                ncmpcpp
 Mod+W                nmtui (wifi)
 Mod+Shift+Enter      Dropdown terminal
 
 [Terminal]
-Select text          Copies to clipboard
 Shift+drag           Select across panes (st selection)
-Shift+Enter          Newline in Claude Code / Codex
-Alt+k/j              Scroll history line up/down
 Alt+u/d              Scroll history half page
 Shift+PgUp/PgDn      Scroll history a page
-Alt+c / Alt+v        Copy / paste
 Alt+Shift+L          Toggle light mode
 
 [tmux: Ctrl+b then]
@@ -54,7 +42,7 @@ n / p                Next / previous window
 &                    Close window
 w                    Pick window/session from a list
 [                    Copy mode (v select, y copy, q quit)
-D                    Keep session running, close window
+D                    detach
 s                    Switch to a kept session
 r                    Reload tmux.conf
 
