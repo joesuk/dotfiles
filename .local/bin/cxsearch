@@ -1,0 +1,108 @@
+#!/usr/bin/python3 -I
+"""cxsearch: web search through Codex's built-in search, returning links.
+
+Runs `codex --search exec` (OpenAI's servers do the searching, never this IP,
+no CAPTCHAs) and prints result URLs with titles. Meant for Claude Code, whose
+own WebSearch can't return some sites (reddit.com) and returns fewer hits per
+`site:` query. Slower (~15-30 s), so Claude's WebSearch stays the first try.
+Results are cached a day in ~/.cache/cxsearch.
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "cxsearch")
+CODEX = shutil.which("codex") or os.path.expanduser("~/.local/bin/codex")
+URL = re.compile(r"https?://[^\s|<>\"')\]]+")
+
+
+def die(msg):
+    sys.exit(f"cxsearch: {msg}")
+
+
+def cache_path(key):
+    return os.path.join(CACHE, re.sub(r"\W+", "_", key.lower())[:180] + ".json")
+
+
+def search(query, sites, n, recent):
+    where = (" Restrict results to these sites (use site: operators): " + ", ".join(sites) + "."
+             if sites else "")
+    when = " Prefer results from the last 12 months." if recent else ""
+    prompt = (f"Use web search only, no shell, no files. Search the web for: {query}.{where}{when} "
+              f"Use 2-4 query variations. Output ONLY lines of the form "
+              f"'<URL> | <page title> | <one short line on what the page says about the query>', "
+              f"up to {n} unique pages, most relevant first. Real page URLs only (no search-engine "
+              f"or redirect URLs). No other text.")
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "out.txt")
+        try:
+            subprocess.run([CODEX, "--search", "exec", "--skip-git-repo-check", "--ephemeral",
+                            "-s", "read-only", "-C", d, "-o", out, prompt],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=300)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            die(f"codex search failed: {e}")
+        if not os.path.exists(out):
+            die("codex search failed (no answer written; is codex logged in?)")
+        text = open(out).read()
+    hits, seen = [], set()
+    for line in text.splitlines():
+        m = URL.search(line)
+        if not m:
+            continue
+        url = m.group(0).rstrip(".,;")
+        if url in seen:
+            continue
+        seen.add(url)
+        parts = [p.strip() for p in line[m.end():].split("|")]
+        parts = [p for p in parts if p]
+        hits.append({"url": url, "title": parts[0] if parts else "",
+                     "note": parts[1] if len(parts) > 1 else ""})
+    return hits[:n]
+
+
+def main():
+    p = argparse.ArgumentParser(prog="cxsearch", description=__doc__.split("\n")[0])
+    p.add_argument("query")
+    p.add_argument("--site", action="append", default=[],
+                   help="limit to a site, e.g. reddit.com or glp1forum.com (repeatable)")
+    p.add_argument("-n", type=int, default=15)
+    p.add_argument("--recent", action="store_true", help="prefer the last 12 months")
+    p.add_argument("--fresh", action="store_true", help="ignore the cache")
+    p.add_argument("--json", action="store_true")
+    a = p.parse_args()
+    key = f"{'+'.join(sorted(a.site)) or 'web'}_{a.query}_{a.n}_{int(a.recent)}"
+    path = cache_path(key)
+    hits = None
+    if not a.fresh:
+        try:
+            if time.time() - os.path.getmtime(path) < 86400:
+                hits = json.load(open(path))
+        except (OSError, ValueError):
+            pass
+    if hits is None:
+        hits = search(a.query, a.site, a.n, a.recent)
+        if hits:
+            os.makedirs(CACHE, exist_ok=True)
+            with open(path + ".tmp", "w") as f:
+                json.dump(hits, f, ensure_ascii=False)
+            os.replace(path + ".tmp", path)
+    if not hits:
+        die("no results")
+    if a.json:
+        return print(json.dumps(hits, ensure_ascii=False, indent=1))
+    for i, h in enumerate(hits, 1):
+        print(f"{i}. {h['title']}\n   {h['url']}" + (f"\n   {h['note']}" if h["note"] else ""))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)

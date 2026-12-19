@@ -18,6 +18,8 @@ MAX_CHARS = 60000  # per response; longer output is paged with offset
 TIMEOUT = 600
 YTR = os.path.expanduser("~/.local/bin/ytr")  # MCP clients may not have ~/.local/bin on PATH
 RDT = os.path.expanduser("~/.local/bin/rdt")
+CXS = os.path.expanduser("~/.local/bin/cxsearch")
+FXR = os.path.expanduser("~/.local/bin/fxr")
 
 PAGING = {
     "offset": {"type": "integer", "minimum": 0, "default": 0,
@@ -175,6 +177,68 @@ TOOLS += [
         + opt(a, "before", "--before") + (["--top"] if a.get("most_discussed") else []),
     },
 ]
+TOOLS += [
+    {
+        "name": "web_search_codex",
+        "description": "Web search through Codex/OpenAI's search (~15-30 s, cached a day): returns "
+                       "URL, title and a one-line note per page. A different index from Claude's "
+                       "WebSearch: it returns reddit.com and often more hits for x.com, youtube.com, "
+                       "linkedin.com, but misses some small forums (e.g. glp1forum.com). Use it as a "
+                       "second opinion when WebSearch is thin, or for Reddit outside reddit_find.",
+        "inputSchema": {"type": "object", "required": ["query"], "properties": {
+            "query": {"type": "string"},
+            "sites": {"type": "array", "items": {"type": "string"},
+                      "description": "Limit to these domains, like site: (e.g. ['x.com'])."},
+            "recent": {"type": "boolean", "default": False, "description": "Prefer the last 12 months."},
+            "n": {"type": "integer", "minimum": 1, "maximum": 30, "default": 15},
+            **PAGING}},
+        "bin": CXS,
+        "argv": lambda a: [a["query"], "-n", str(a.get("n", 15))]
+        + [x for d in a.get("sites") or [] for x in ("--site", d)] + (["--recent"] if a.get("recent") else []),
+    },
+]
+TOOLS += [
+    {
+        "name": "browser_read",
+        "description": "Read a page in the agent Firefox (real browser on tag 9, logged in as the user, "
+                       "home IP): for pages that block bots or plain fetches, need a login, or are JS "
+                       "apps (Kayak, Skyscanner, Google Flights, Korean news, X, forums). Waits until the "
+                       "page has really arrived, returns title, final URL, main text and optionally links "
+                       "(redirect wrappers unwrapped). First line is [ok], [BLOCKED? ...] (CAPTCHA/bot "
+                       "check/login wall/paywall: stop and ask the user, don't retry) or [ERROR]. "
+                       "Read-only; at least 3 s between loads. Try structured tools and WebSearch first. "
+                       "Per-site URL recipes: ~/dox/mcp_notes.md (Site routes) and ~/dox/test_mcp_results.md.",
+        "inputSchema": {"type": "object", "required": ["url"], "properties": {
+            "url": {"type": "string"},
+            "links": {"type": "boolean", "default": False, "description": "Also list the page's links."},
+            "settle": {"type": "number", "default": 0,
+                       "description": "Extra seconds after load for slow JS apps (flights: 10-30)."},
+            "selector": {"type": "string", "description": "CSS selector of the main content, if known."},
+            "max_text": {"type": "integer", "default": 40000},
+            **PAGING}},
+        "bin": FXR,
+        "argv": lambda a: ["read", a["url"], "--max", str(a.get("max_text", 40000))]
+        + (["--links"] if a.get("links") else []) + opt(a, "settle", "--settle") + opt(a, "selector", "--selector"),
+    },
+    {
+        "name": "browser_js",
+        "description": "Run JavaScript in the agent Firefox tab left by browser_read (isolated from the "
+                       "page's own scripts). Return a string or JSON.stringify(...). Use to pull structured "
+                       "data (rows, aria-labels, hrefs) or, as a last resort, el.click() a button with no "
+                       "URL. Never submit logins, posts or settings.",
+        "inputSchema": {"type": "object", "required": ["code"], "properties": {
+            "code": {"type": "string"}, **PAGING}},
+        "bin": FXR,
+        "argv": lambda a: ["js", a["code"]],
+    },
+    {
+        "name": "browser_close",
+        "description": "Close the agent Firefox tab used by browser_read when done.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "bin": FXR,
+        "argv": lambda a: ["close"],
+    },
+]
 BY_NAME = {t["name"]: t for t in TOOLS}
 
 
@@ -189,8 +253,8 @@ def call_tool(name, args):
         return f"ytr timed out after {TIMEOUT} s", True
     except (KeyError, ValueError) as e:
         return f"bad arguments: {e}", True
-    if p.returncode:
-        return (p.stderr.strip() or f"ytr exited {p.returncode}"), True
+    if p.returncode and not p.stdout.strip():
+        return (p.stderr.strip() or f"{os.path.basename(t.get('bin', YTR))} exited {p.returncode}"), True
     text = p.stdout
     off = int(args.get("offset", 0))
     size = int(args.get("max_chars", MAX_CHARS))
@@ -234,7 +298,8 @@ def main():
                                         "youtube_comments for discussion. Reddit: reddit_find to "
                                         "discover threads, reddit_thread to read one, "
                                         "reddit_search_comments / reddit_posts inside a subreddit. "
-                                        "Results are cached locally."})
+                                        "Web: web_search_codex as a second search index. Pages that block bots or need a login: "
+                                        "browser_read (agent Firefox), browser_js, browser_close. Results are cached locally."})
         elif method == "ping":
             reply(id_, {})
         elif method == "tools/list":
