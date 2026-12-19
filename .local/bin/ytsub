@@ -221,7 +221,7 @@ def ytdlp_args(c, s, archive, backfill=0):
             "--playlist-end", str(backfill or int(o.get("n", 10))),
             "--download-archive", archive,
             "--match-filters", filt,
-            "--sleep-requests", "1", "--sleep-interval", "2",
+            "--sleep-requests", "1",  # no --sleep-interval: a pause before the download made 403s likely
             "--embed-metadata", "--embed-chapters", "-o", out,
             "--print", "after_move:filepath", "--no-simulate"]
     if not backfill:  # the Videos tab is newest first: stop at the first upload older than the cutoff
@@ -248,14 +248,19 @@ def run_channel(c, s, archive, dry, backfill=0):
     if dry:
         print(shlex.join(args))
         return []
+    new = []
     for cookies in (False, True):
         cmd = args + (["--cookies-from-browser", f"firefox:{AGENT_PROFILE}"] if cookies else [])
         p = subprocess.run(cmd, capture_output=True, text=True)
-        if "not a bot" in p.stderr and not cookies:
-            log(f"{c['name']}: bot check, retrying with agent Firefox cookies")
+        new += [l for l in p.stdout.splitlines() if l.strip()]
+        # bot check, or YouTube refusing the media URLs (403): retry once with the agent
+        # Firefox's cookies; the archive skips what already downloaded
+        why = ("bot check" if "not a bot" in p.stderr else
+               "HTTP 403" if "HTTP Error 403" in p.stderr else None)
+        if why and not cookies:
+            log(f"{c['name']}: {why}, retrying with agent Firefox cookies")
             continue
         break
-    new = [l for l in p.stdout.splitlines() if l.strip()]
     for err in sorted({l for l in p.stderr.splitlines() if l.startswith("ERROR")}):
         if not any(q in err for q in QUIET_ERRORS):
             log(f"{c['name']}: {err}")
