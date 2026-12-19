@@ -1,0 +1,27 @@
+#!/bin/sh
+# webcam [profile]  open a camera preview using ~/.config/webcam/<profile>.
+# webcam -l         list profiles.
+# No profile: first available camera.
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/webcam"
+case "$1" in -l|--list) ls "$dir"; exit 0 ;; esac
+
+p="$1"
+if [ -z "$p" ]; then
+	p=builtin
+	DEV=; . "$dir/ext-tuned" 2>/dev/null && [ -e "$DEV" ] && p=ext-tuned
+fi
+[ -f "$dir/$p" ] || { echo "webcam: no profile '$p'; have:" >&2; ls "$dir" >&2; exit 1; }
+
+DEV= CTRLS= VF= MPVOPTS= FPS= SIZE=1920x1080
+. "$dir/$p"
+[ -e "$DEV" ] || { echo "webcam: camera for '$p' not connected ($DEV)" >&2; exit 1; }
+
+for c in $CTRLS; do
+	v4l2-ctl -d "$DEV" --set-ctrl="$c" || echo "webcam: could not set $c" >&2
+done
+
+# MPVOPTS is split on spaces on purpose
+exec mpv --untimed --no-cache --no-osc --profile=low-latency --title=webcam \
+	$MPVOPTS ${VF:+"--vf=lavfi=[$VF]"} \
+	--demuxer-lavf-o="input_format=mjpeg,video_size=$SIZE${FPS:+,framerate=$FPS}" \
+	"av://v4l2:$DEV"

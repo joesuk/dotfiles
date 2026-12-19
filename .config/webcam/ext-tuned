@@ -1,0 +1,4 @@
+# external camera
+DEV=/dev/v4l/by-id/usb-Sonix_Technology_Co.__Ltd._USB_Live_camera_SN0001-video-index0
+CTRLS="white_balance_automatic=0 white_balance_temperature=4700 contrast=42 saturation=54 gamma=100 brightness=2"
+VF="hqdn3d=2:2:4:4,colorbalance=gm=0.02:bh=0.02,selectivecolor=reds=0 -0.10 0.08 -0.10:yellows=0 -0.04 0.06 -0.06,curves=master=0/0 0.2/0.2 0.5/0.57 0.8/0.84 1/0.97,unsharp=5:5:0.3"
