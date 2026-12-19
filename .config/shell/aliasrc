@@ -128,3 +128,15 @@ alias \
 	ankiconfig="anki-config" \
 	ankiup="anki-sync && anki-push" \
 	headphones="bt-headphones"
+
+# bluetooth on / bluetooth off (also: bluetooth alone shows the state). This
+# hides tlp's rfkill-based `bluetooth` command; the statusbar ᛒ follows.
+bluetooth() {
+	case "$1" in
+		on) rfkill unblock bluetooth; bluetoothctl power on ;;
+		off) bluetoothctl power off ;;
+		"") bluetoothctl show | grep Powered; return ;;
+		*) echo "usage: bluetooth [on|off]"; return 1 ;;
+	esac
+	pkill -RTMIN+4 dwmblocks
+}
