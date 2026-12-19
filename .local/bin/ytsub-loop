@@ -1,0 +1,18 @@
+#!/bin/sh
+# Run `ytsub sync` + `ytsub fetch` every YTSUB_INTERVAL seconds (default 3
+# hours) for as long as the X session lives (task 35). Started from xinitrc,
+# like mailsync-loop, so fetch's notify-send reaches dunst. Log:
+# ~/.local/share/ytsub/log
+
+interval="${YTSUB_INTERVAL:-10800}"
+
+# one loop per session
+pidof -x -o $$ -o %PPID ytsub-loop >/dev/null && exit 0
+
+# let the network come up first
+sleep 300
+while :; do
+	ytsub sync >/dev/null 2>&1
+	ytsub fetch >/dev/null 2>&1
+	sleep "$interval"
+done

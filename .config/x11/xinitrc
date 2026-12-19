@@ -37,6 +37,7 @@ bus="${DBUS_SESSION_BUS_ADDRESS#unix:path=}"
 mailsync-loop &
 photosync-loop &
 pomosync-loop &
+ytsub-loop &
 # wiki/journal/finances/korea_travel -> phone (Möbius Sync); sends on phonesync (gitpush)
 pgrep -x syncthing >/dev/null || syncthing serve --no-browser --logfile=/tmp/syncthing.log >/dev/null 2>&1 &
 fcitx5 -d > /tmp/fcitx5.log 2>&1
