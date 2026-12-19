@@ -1,0 +1,511 @@
+#!/usr/bin/python3 -I
+"""ytr: read YouTube as text (search, info, transcripts, comments) via yt-dlp.
+
+For agents and terminal use (task 28). Never downloads media. Results are
+cached in ~/.cache/ytr/<video id>/. Requests are sequential with a short
+sleep. If YouTube shows its bot check, retries once with the agent Firefox
+profile's cookies.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import textwrap
+import time
+import urllib.parse
+from datetime import datetime, timezone
+
+import yt_dlp
+
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "ytr")
+AGENT_PROFILE = os.path.expanduser("~/.mozilla/firefox/agent")
+INFO_TTL = 7 * 86400
+COMMENTS_TTL = 7 * 86400
+SLEEP = 1.0
+BOT_WALL = ("confirm you're not a bot", "confirm you’re not a bot", "Sign in to confirm")
+INFO_KEYS = ("id", "title", "channel", "channel_id", "uploader_id", "channel_url",
+             "upload_date", "timestamp", "duration", "view_count", "like_count",
+             "comment_count", "description", "chapters", "tags", "categories",
+             "language", "live_status", "availability", "webpage_url")
+
+VERBOSE = False
+FORCE_COOKIES = False
+_last_request = 0.0
+
+
+def note(msg):
+    print(f"ytr: {msg}", file=sys.stderr)
+
+
+class _Log:
+    def debug(self, m):
+        if VERBOSE and not m.startswith("[debug] "):
+            print(m, file=sys.stderr)
+
+    def info(self, m):
+        self.debug(m)
+
+    def warning(self, m):
+        if VERBOSE:
+            print(m, file=sys.stderr)
+
+    def error(self, m):  # extract() reports the error itself
+        self.warning(m)
+
+
+def _opts(cookies, extra):
+    o = {"quiet": True, "no_warnings": not VERBOSE, "logger": _Log(),
+         "skip_download": True, "noprogress": True}
+    if cookies:
+        o["cookiesfrombrowser"] = ("firefox", AGENT_PROFILE, None, None)
+    o.update(extra)
+    return o
+
+
+def extract(url, **extra):
+    """extract_info with polite pacing; one retry with cookies on the bot wall."""
+    global _last_request
+    wait = _last_request + SLEEP - time.time()
+    if wait > 0:
+        time.sleep(wait)
+    tries = [True] if FORCE_COOKIES else [False, True]
+    for cookies in tries:
+        try:
+            with yt_dlp.YoutubeDL(_opts(cookies, extra)) as ydl:
+                info = ydl.extract_info(url, download=False)
+                info = ydl.sanitize_info(info)
+                _last_request = time.time()
+                return info, cookies
+        except yt_dlp.utils.DownloadError as e:
+            _last_request = time.time()
+            msg = str(e)
+            if not cookies and any(b in msg for b in BOT_WALL):
+                note("bot check hit; retrying with agent Firefox cookies")
+                continue
+            sys.exit(f"ytr: {re.sub(r'^ERROR: ', '', msg)}")
+        except Exception as e:  # yt-dlp internals (network, unsupported url)
+            sys.exit(f"ytr: {type(e).__name__}: {e}")
+
+
+def fetch_url(url, cookies):
+    with yt_dlp.YoutubeDL(_opts(cookies, {})) as ydl:
+        return ydl.urlopen(url).read().decode("utf-8", "replace")
+
+
+# ---------- ids, cache, formatting ----------
+
+ID_RE = re.compile(r"(?:v=|youtu\.be/|/shorts/|/live/|/embed/|/v/)([\w-]{11})")
+
+
+def video_id(s):
+    m = ID_RE.search(s)
+    if m:
+        return m.group(1)
+    if re.fullmatch(r"[\w-]{11}", s):
+        return s
+    info, _ = extract(s, extract_flat=True)
+    return info["id"]
+
+
+def cpath(vid, name):
+    d = os.path.join(CACHE, vid)
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, name)
+
+
+def cload(vid, name, ttl=None):
+    p = cpath(vid, name)
+    try:
+        if ttl and time.time() - os.path.getmtime(p) > ttl:
+            return None
+        with open(p) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def csave(vid, name, data):
+    p = cpath(vid, name)
+    with open(p + ".tmp", "w") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(p + ".tmp", p)
+
+
+def hms(sec):
+    if sec is None:
+        return "?"
+    sec = int(sec)
+    h, r = divmod(sec, 3600)
+    m, s = divmod(r, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def num(n):
+    if n is None:
+        return "?"
+    for div, suf in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if n >= div:
+            return f"{n / div:.1f}".rstrip("0").rstrip(".") + suf
+    return str(n)
+
+
+def ymd(d):
+    return f"{d[:4]}-{d[4:6]}-{d[6:]}" if d and len(d) == 8 else (d or "?")
+
+
+def tsdate(ts):
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d") if ts else "?"
+
+
+def indent(text, pre, width=100):
+    out = []
+    for line in (text or "").splitlines() or [""]:
+        out += textwrap.wrap(line, width, initial_indent=pre, subsequent_indent=pre) or [pre.rstrip()]
+    return "\n".join(out)
+
+
+def trim_info(info):
+    t = {k: info.get(k) for k in INFO_KEYS}
+    t["subtitle_langs"] = sorted(info.get("subtitles") or {})
+    t["auto_caption_langs"] = sorted(k for k in (info.get("automatic_captions") or {}) if k.endswith("-orig")) \
+        or sorted(info.get("automatic_captions") or {})[:5]
+    return t
+
+
+# ---------- info ----------
+
+def get_info(vid, full=None):
+    if full is None:
+        cached = cload(vid, "info.json", INFO_TTL)
+        if cached:
+            return cached
+        full, _ = extract(f"https://www.youtube.com/watch?v={vid}")
+    t = trim_info(full)
+    csave(vid, "info.json", t)
+    return t
+
+
+def show_info(i, desc=True):
+    head = [
+        i.get("title") or "?",
+        " · ".join([
+            f"{i.get('channel')} ({i.get('uploader_id') or i.get('channel_id')})",
+            f"uploaded {ymd(i.get('upload_date'))}", hms(i.get("duration")),
+            f"{num(i.get('view_count'))} views", f"{num(i.get('like_count'))} likes",
+            f"{num(i.get('comment_count'))} comments"]),
+        f"https://youtu.be/{i['id']}",
+    ]
+    if i.get("live_status") not in (None, "not_live", "was_live"):
+        head.append(f"live status: {i['live_status']}")
+    if i.get("chapters"):
+        head.append("\nChapters:")
+        head += [f"  {hms(c.get('start_time'))} {c.get('title')}" for c in i["chapters"]]
+    if desc:
+        head.append("\nDescription:")
+        head.append(indent(i.get("description"), "  "))
+    print("\n".join(head))
+
+
+# ---------- transcript ----------
+
+def pick_track(info, lang):
+    def match(d, keys):
+        for k in keys:
+            if k in d:
+                return k
+        return None
+
+    subs = info.get("subtitles") or {}
+    auto = info.get("automatic_captions") or {}
+    k = match(subs, [lang] + sorted(x for x in subs if x.startswith(lang + "-")))
+    if k:
+        return subs[k], k, "manual"
+    k = match(auto, [lang + "-orig", lang])
+    if k:
+        return auto[k], k, "auto" if k.endswith("-orig") else "auto-translated"
+    return None, None, None
+
+
+def parse_json3(raw):
+    segs = []
+    for ev in json.loads(raw).get("events", []):
+        if "segs" not in ev:
+            continue
+        text = "".join(s.get("utf8", "") for s in ev["segs"])
+        if text.strip():
+            segs.append([ev.get("tStartMs", 0) / 1000, text])
+    return segs
+
+
+def parse_vtt(raw):
+    segs, last = [], None
+    for block in raw.split("\n\n"):
+        lines = block.strip().splitlines()
+        tl = next((n for n, l in enumerate(lines) if "-->" in l), None)
+        if tl is None:
+            continue
+        h, m, s = lines[tl].split("-->")[0].strip().split(":") if lines[tl].count(":") >= 2 \
+            else ["0"] + lines[tl].split("-->")[0].strip().split(":")
+        start = int(h) * 3600 + int(m) * 60 + float(s)
+        for l in lines[tl + 1:]:
+            l = re.sub(r"<[^>]+>", "", l).strip()
+            if l and l != last:
+                segs.append([start, l + " "])
+                last = l
+    return segs
+
+
+def get_transcript(vid, lang):
+    name = f"transcript.{lang}.json"
+    cached = cload(vid, name)
+    if cached:
+        return cached
+    full, cookies = extract(f"https://www.youtube.com/watch?v={vid}")
+    get_info(vid, full)
+    tracks, key, kind = pick_track(full, lang)
+    if not tracks:
+        langs = ", ".join(sorted(full.get("subtitles") or {})) or "none"
+        sys.exit(f"ytr: no '{lang}' captions for {vid} (manual subtitle languages: {langs})")
+    by_ext = {t.get("ext"): t["url"] for t in tracks if t.get("url")}
+    if "json3" in by_ext:
+        segs = parse_json3(fetch_url(by_ext["json3"], cookies))
+    elif "vtt" in by_ext:
+        segs = parse_vtt(fetch_url(by_ext["vtt"], cookies))
+    else:
+        sys.exit(f"ytr: no json3/vtt caption format for {vid}")
+    data = {"lang": key, "kind": kind, "segments": segs}
+    csave(vid, name, data)
+    return data
+
+
+def show_transcript(t, ts):
+    step = 30 if ts else 60
+    chunks, cur, start = [], [], None
+    for s, text in t["segments"]:
+        if start is None:
+            start = s
+        if s - start >= step and cur:
+            chunks.append((start, cur))
+            cur, start = [], s
+        cur.append(text)
+    if cur:
+        chunks.append((start, cur))
+    print(f"Transcript ({t['kind']}, {t['lang']}):")
+    for s, parts in chunks:
+        joined = ""
+        for p in parts:  # caption events don't carry the space between them
+            if joined and not joined[-1].isspace() and p and not p[0].isspace():
+                joined += " "
+            joined += p
+        text = re.sub(r"\s+", " ", joined).strip()
+        if ts:
+            print(indent(f"[{hms(s)}] {text}", "", 100) + "\n")
+        else:
+            print(indent(text, "", 100) + "\n")
+
+
+# ---------- comments ----------
+
+def get_comments(vid, n, sort):
+    name = f"comments.{sort}.json"
+    cached = cload(vid, name, COMMENTS_TTL)
+    if cached and (cached["n"] >= n or len(cached["comments"]) < cached["n"]):
+        return cached["comments"][:n] if sort == "new" else cached["comments"]
+    full, _ = extract(f"https://www.youtube.com/watch?v={vid}", getcomments=True,
+                      extractor_args={"youtube": {"max_comments": [str(n), "all", "100"],
+                                                  "comment_sort": [sort]}})
+    get_info(vid, full)
+    keep = ("id", "parent", "text", "author", "like_count", "timestamp", "is_pinned",
+            "author_is_uploader", "is_favorited")
+    comments = [{k: c.get(k) for k in keep} for c in full.get("comments") or []]
+    csave(vid, name, {"n": n, "comments": comments})
+    return comments
+
+
+def show_comments(comments, n):
+    replies = {}
+    for c in comments:
+        if c.get("parent") not in (None, "root"):
+            replies.setdefault(c["parent"], []).append(c)
+
+    def line(c):
+        tags = [t for t, k in (("pinned", "is_pinned"), ("uploader", "author_is_uploader"),
+                               ("hearted", "is_favorited")) if c.get(k)]
+        return f"[{num(c.get('like_count') or 0)} likes] {c.get('author')}" \
+            + (f" ({', '.join(tags)})" if tags else "") + f" · {tsdate(c.get('timestamp'))}"
+
+    shown = 0
+    for c in comments:
+        if c.get("parent") not in (None, "root"):
+            continue
+        print(line(c))
+        print(indent(c.get("text"), "  "))
+        for r in replies.get(c["id"], []):
+            print("  ↳ " + line(r))
+            print(indent(r.get("text"), "      "))
+        print()
+        shown += 1
+    note(f"{shown} threads, {len(comments)} comments")
+
+
+# ---------- search / list / subs ----------
+
+def show_entries(entries, dates):
+    for n, e in enumerate(entries, 1):
+        vid = e.get("id")
+        if dates and vid:
+            i = get_info(vid)
+            e = {**e, **{k: v for k, v in i.items() if v is not None}}
+        bits = [e.get("channel") or e.get("uploader") or "?"]
+        if e.get("view_count") is not None:
+            bits.append(f"{num(e['view_count'])} views")
+        bits.append(hms(e.get("duration")))
+        if e.get("upload_date") or e.get("timestamp"):
+            bits.append(ymd(e.get("upload_date")) if e.get("upload_date") else tsdate(e["timestamp"]))
+        print(f"{n}. {e.get('title')}")
+        print(f"   {' · '.join(bits)}")
+        print(f"   https://youtu.be/{vid}")
+        d = (e.get("description") or "").strip().split("\n")[0]
+        if d:
+            print(f"   {d[:160]}")
+        print()
+
+
+def flat_entries(info):
+    out = []
+    for e in info.get("entries") or []:
+        if e.get("_type") == "playlist" or (e.get("entries") is not None):
+            out += flat_entries(e)
+        else:
+            out.append(e)
+    return out
+
+
+def cmd_search(a):
+    if a.new:  # ytsearchdate: is gone; sp=CAI= is YouTube's "sort by upload date"
+        q = urllib.parse.quote_plus(a.query)
+        info, _ = extract(f"https://www.youtube.com/results?search_query={q}&sp=CAI%253D",
+                          extract_flat=True, playlistend=a.n)
+    else:
+        info, _ = extract(f"ytsearch{a.n}:{a.query}", extract_flat=True)
+    entries = flat_entries(info)[:a.n]
+    if a.json:
+        if a.dates:
+            entries = [{**e, **get_info(e["id"])} for e in entries]
+        return print(json.dumps(entries, ensure_ascii=False, indent=1))
+    show_entries(entries, a.dates)
+
+
+def cmd_list(a):
+    url = a.url
+    if re.search(r"youtube\.com/(@[^/]+|channel/[^/]+|c/[^/]+|user/[^/]+)/?$", url):
+        url = url.rstrip("/") + "/videos"
+    elif url.startswith("@"):
+        url = f"https://www.youtube.com/{url}/videos"
+    info, _ = extract(url, extract_flat=True, playlistend=a.n)
+    entries = flat_entries(info)[:a.n]
+    for e in entries:
+        e["channel"] = e.get("channel") or info.get("channel") or info.get("uploader")
+    if a.json:
+        return print(json.dumps(entries, ensure_ascii=False, indent=1))
+    print(f"{info.get('title') or info.get('channel')}  ({len(entries)} shown)\n")
+    show_entries(entries, a.dates)
+
+
+def cmd_subs(a):
+    global FORCE_COOKIES
+    FORCE_COOKIES = True
+    info, _ = extract("https://www.youtube.com/feed/channels", extract_flat=True)
+    entries = info.get("entries") or []
+    if a.json:
+        return print(json.dumps([{"name": (e.get("title") or "").strip(), "id": e.get("id"),
+                                  "url": e.get("url")} for e in entries], ensure_ascii=False, indent=1))
+    for e in entries:
+        print(f"{e.get('id')}\t{(e.get('title') or '').strip()}")
+    note(f"{len(entries)} subscriptions")
+
+
+def cmd_info(a):
+    i = get_info(video_id(a.video))
+    if a.json:
+        return print(json.dumps(i, ensure_ascii=False, indent=1))
+    show_info(i)
+
+
+def cmd_transcript(a):
+    t = get_transcript(video_id(a.video), a.lang)
+    if a.json:
+        return print(json.dumps(t, ensure_ascii=False))
+    show_transcript(t, a.ts)
+
+
+def cmd_comments(a):
+    sort = "new" if a.new else "top"
+    c = get_comments(video_id(a.video), a.n, sort)
+    if a.json:
+        return print(json.dumps(c, ensure_ascii=False, indent=1))
+    show_comments(c, a.n)
+
+
+def cmd_read(a):
+    vid = video_id(a.video)
+    t = get_transcript(vid, a.lang)  # also caches fresh info
+    i = get_info(vid)
+    if a.json:
+        return print(json.dumps({"info": i, "transcript": t}, ensure_ascii=False))
+    show_info(i)
+    print()
+    show_transcript(t, a.ts)
+
+
+def main():
+    global VERBOSE, FORCE_COOKIES
+    p = argparse.ArgumentParser(prog="ytr", description=__doc__.split("\n")[0])
+    p.add_argument("-v", "--verbose", action="store_true", help="show yt-dlp warnings")
+    p.add_argument("--cookies", action="store_true", help="always use the agent Firefox cookies")
+    sp = p.add_subparsers(dest="cmd", required=True)
+
+    def sub(name, fn, help):
+        s = sp.add_parser(name, help=help)
+        s.set_defaults(fn=fn)
+        s.add_argument("--json", action="store_true", help="raw JSON instead of text")
+        return s
+
+    s = sub("search", cmd_search, "search videos")
+    s.add_argument("query")
+    s.add_argument("-n", type=int, default=20)
+    s.add_argument("--new", action="store_true", help="newest first")
+    s.add_argument("--dates", action="store_true", help="fetch each result's upload date (slower)")
+    s = sub("info", cmd_info, "metadata and description")
+    s.add_argument("video", help="URL or id")
+    s = sub("transcript", cmd_transcript, "transcript as plain text")
+    s.add_argument("video")
+    s.add_argument("--ts", action="store_true", help="[mm:ss] marks every ~30 s")
+    s.add_argument("--lang", default="en")
+    s = sub("comments", cmd_comments, "comments with replies")
+    s.add_argument("video")
+    s.add_argument("-n", type=int, default=100)
+    s.add_argument("--new", action="store_true", help="newest first instead of top")
+    s = sub("read", cmd_read, "info + transcript")
+    s.add_argument("video")
+    s.add_argument("--ts", action="store_true")
+    s.add_argument("--lang", default="en")
+    s = sub("list", cmd_list, "videos of a channel or playlist")
+    s.add_argument("url", help="channel URL, @handle, or playlist URL")
+    s.add_argument("-n", type=int, default=30)
+    s.add_argument("--dates", action="store_true", help="fetch each video's upload date (slower)")
+    sub("subs", cmd_subs, "my subscribed channels (agent Firefox cookies)")
+
+    a = p.parse_args()
+    VERBOSE, FORCE_COOKIES = a.verbose, a.cookies
+    try:
+        a.fn(a)
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    except KeyboardInterrupt:
+        sys.exit(130)
+
+
+if __name__ == "__main__":
+    main()
