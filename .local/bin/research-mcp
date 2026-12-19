@@ -1,0 +1,170 @@
+#!/usr/bin/python3 -I
+"""research-mcp: one MCP server (stdio) for agent research tools (task 30a).
+
+For now it exposes YouTube through `ytr` (search, info, transcripts,
+comments, channel listings). Reddit (task 29) and web search go here later.
+No dependencies: speaks MCP's newline-delimited JSON-RPC directly.
+Registered in Claude Code (`claude mcp add -s user research ...`) and Codex
+(~/.codex/config.toml [mcp_servers.research]).
+"""
+import json
+import os
+import subprocess
+import sys
+
+VERSION = "0.1.0"
+MAX_CHARS = 60000  # per response; longer output is paged with offset
+TIMEOUT = 600
+YTR = os.path.expanduser("~/.local/bin/ytr")  # MCP clients may not have ~/.local/bin on PATH
+
+PAGING = {
+    "offset": {"type": "integer", "minimum": 0, "default": 0,
+               "description": "Character offset to continue a long result (given in the cut-off note)."},
+    "max_chars": {"type": "integer", "minimum": 1000, "default": MAX_CHARS,
+                  "description": "Maximum characters returned per call."},
+}
+VIDEO = {"type": "string", "description": "YouTube URL or 11-character video id."}
+
+TOOLS = [
+    {
+        "name": "youtube_search",
+        "description": "Search YouTube videos. Returns title, channel, views, duration, URL and "
+                       "first description line per result (no upload dates unless dates=true, "
+                       "which costs ~3 s per result). Then use youtube_read on promising hits.",
+        "inputSchema": {"type": "object", "required": ["query"], "properties": {
+            "query": {"type": "string"},
+            "n": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+            "newest": {"type": "boolean", "default": False, "description": "Sort by upload date."},
+            "dates": {"type": "boolean", "default": False, "description": "Fetch upload dates (slower)."},
+            **PAGING}},
+        "argv": lambda a: ["search", a["query"], "-n", str(a.get("n", 20))]
+        + (["--new"] if a.get("newest") else []) + (["--dates"] if a.get("dates") else []),
+    },
+    {
+        "name": "youtube_read",
+        "description": "Read a YouTube video: metadata (title, channel, upload date, views, likes, "
+                       "chapters, description) plus the full transcript as plain text. Manual "
+                       "captions preferred, else auto-generated. The usual tool for 'what does "
+                       "this video say'. Long transcripts are paged (see offset).",
+        "inputSchema": {"type": "object", "required": ["video"], "properties": {
+            "video": VIDEO,
+            "timestamps": {"type": "boolean", "default": False,
+                           "description": "Prefix ~30 s chunks with [m:ss] (for citing)."},
+            "lang": {"type": "string", "default": "en", "description": "Caption language, e.g. en, ko, ja."},
+            **PAGING}},
+        "argv": lambda a: ["read", a["video"], "--lang", a.get("lang", "en")]
+        + (["--ts"] if a.get("timestamps") else []),
+    },
+    {
+        "name": "youtube_info",
+        "description": "YouTube video metadata only: title, channel, upload date, duration, views, "
+                       "likes, comment count, chapters, full description (no transcript).",
+        "inputSchema": {"type": "object", "required": ["video"], "properties": {"video": VIDEO, **PAGING}},
+        "argv": lambda a: ["info", a["video"]],
+    },
+    {
+        "name": "youtube_transcript",
+        "description": "Transcript of a YouTube video as plain text, without the metadata.",
+        "inputSchema": {"type": "object", "required": ["video"], "properties": {
+            "video": VIDEO,
+            "timestamps": {"type": "boolean", "default": False},
+            "lang": {"type": "string", "default": "en"},
+            **PAGING}},
+        "argv": lambda a: ["transcript", a["video"], "--lang", a.get("lang", "en")]
+        + (["--ts"] if a.get("timestamps") else []),
+    },
+    {
+        "name": "youtube_comments",
+        "description": "Comments on a YouTube video with like counts, dates and replies indented "
+                       "under each thread. Top comments by default. ~25 s for 200.",
+        "inputSchema": {"type": "object", "required": ["video"], "properties": {
+            "video": VIDEO,
+            "n": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100,
+                  "description": "Maximum comments, replies included."},
+            "newest": {"type": "boolean", "default": False},
+            **PAGING}},
+        "argv": lambda a: ["comments", a["video"], "-n", str(a.get("n", 100))]
+        + (["--new"] if a.get("newest") else []),
+    },
+    {
+        "name": "youtube_channel_videos",
+        "description": "Newest videos of a YouTube channel (URL or @handle) or a playlist URL.",
+        "inputSchema": {"type": "object", "required": ["channel"], "properties": {
+            "channel": {"type": "string", "description": "Channel URL, @handle, or playlist URL."},
+            "n": {"type": "integer", "minimum": 1, "maximum": 200, "default": 30},
+            "dates": {"type": "boolean", "default": False, "description": "Fetch upload dates (slower)."},
+            **PAGING}},
+        "argv": lambda a: ["list", a["channel"], "-n", str(a.get("n", 30))]
+        + (["--dates"] if a.get("dates") else []),
+    },
+]
+BY_NAME = {t["name"]: t for t in TOOLS}
+
+
+def call_tool(name, args):
+    t = BY_NAME.get(name)
+    if not t:
+        return f"unknown tool {name}", True
+    try:
+        p = subprocess.run([YTR] + t["argv"](args), capture_output=True, text=True,
+                           timeout=TIMEOUT, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return f"ytr timed out after {TIMEOUT} s", True
+    except (KeyError, ValueError) as e:
+        return f"bad arguments: {e}", True
+    if p.returncode:
+        return (p.stderr.strip() or f"ytr exited {p.returncode}"), True
+    text = p.stdout
+    off = int(args.get("offset", 0))
+    size = int(args.get("max_chars", MAX_CHARS))
+    page = text[off:off + size]
+    if off + size < len(text):
+        page += (f"\n\n[cut at character {off + size} of {len(text)}; "
+                 f"call again with offset={off + size} for the rest]")
+    return page or "(empty)", False
+
+
+def reply(id_, result=None, error=None):
+    msg = {"jsonrpc": "2.0", "id": id_}
+    if error:
+        msg["error"] = error
+    else:
+        msg["result"] = result
+    sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def main():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except ValueError:
+            reply(None, error={"code": -32700, "message": "parse error"})
+            continue
+        method, id_ = req.get("method"), req.get("id")
+        params = req.get("params") or {}
+        if id_ is None:  # notification (initialized, cancelled, ...)
+            continue
+        if method == "initialize":
+            reply(id_, {"protocolVersion": params.get("protocolVersion", "2025-06-18"),
+                        "capabilities": {"tools": {"listChanged": False}},
+                        "serverInfo": {"name": "research", "version": VERSION},
+                        "instructions": "Read-only research tools. YouTube: youtube_search to find "
+                                        "videos, youtube_read for metadata + transcript, "
+                                        "youtube_comments for discussion. Results are cached locally."})
+        elif method == "ping":
+            reply(id_, {})
+        elif method == "tools/list":
+            reply(id_, {"tools": [{k: v for k, v in t.items() if k != "argv"} for t in TOOLS]})
+        elif method == "tools/call":
+            text, err = call_tool(params.get("name"), params.get("arguments") or {})
+            reply(id_, {"content": [{"type": "text", "text": text}], "isError": err})
+        else:
+            reply(id_, error={"code": -32601, "message": f"method not found: {method}"})
+
+
+if __name__ == "__main__":
+    main()
