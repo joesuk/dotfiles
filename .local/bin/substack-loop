@@ -1,0 +1,23 @@
+#!/bin/sh
+# Run substack-sync once a day, whenever the laptop happens to be on: every
+# hour, check whether the last successful run is more than SUBSTACK_EVERY
+# seconds old (default 1 day). Started from xinitrc, like ytsub-loop.
+# Log: ~/.local/share/substack/log
+
+every="${SUBSTACK_EVERY:-86400}"
+dir="${XDG_DATA_HOME:-$HOME/.local/share}/substack"
+stamp="$dir/last_run"
+
+# one loop per session
+pidof -x -o $$ -o %PPID substack-loop >/dev/null && exit 0
+
+mkdir -p "$dir"
+sleep 300
+while :; do
+	last=$(stat -c %Y "$stamp" 2>/dev/null || echo 0)
+	if [ $(( $(date +%s) - last )) -ge "$every" ]; then
+		{ date '+%F %T'; substack-sync 2>&1; } >> "$dir/log" &&
+			touch "$stamp"
+	fi
+	sleep 3600
+done

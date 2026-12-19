@@ -1,0 +1,19 @@
+#!/bin/sh
+# Add any new Substack subscriptions to newsboat. Fetches the public profile
+# of the handle in ~/.local/share/substack/handle (kept out of the dotfiles
+# repo), keeps only .subscriptions[].publication and hands that to
+# substack2newsboat, which appends feeds not already in the urls file.
+# Never removes feeds. Run daily by substack-loop.
+set -e
+dir="${XDG_DATA_HOME:-$HOME/.local/share}/substack"
+handle=$(cat "$dir/handle" 2>/dev/null) || {
+	echo "no handle: put your Substack handle in $dir/handle" >&2; exit 1; }
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+curl -sf --max-time 30 -A 'Mozilla/5.0' \
+	"https://substack.com/api/v1/user/$handle/public_profile" > "$tmp/profile.json"
+if ! jq -e '.subscriptions | length > 0' "$tmp/profile.json" >/dev/null; then
+	echo "profile for $handle lists no subscriptions (private, or wrong handle)" >&2
+	exit 1
+fi
+jq '[.subscriptions[].publication]' "$tmp/profile.json" > "$tmp/subs.json"
+substack2newsboat "$tmp/subs.json" | grep -v '^skip' || true
