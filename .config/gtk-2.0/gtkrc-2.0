@@ -3,7 +3,7 @@
 
 include "~/.gtkrc-2.0.mine"
 gtk-theme-name="Chicago95"
-gtk-icon-theme-name="Chicago95"
+gtk-icon-theme-name="Chicago95-local"
 gtk-font-name="Geist 10"
 gtk-cursor-theme-name="Adwaita"
 gtk-cursor-theme-size=0
