@@ -8,3 +8,9 @@ Xft.hintstyle:  hintfull
 Xft.hinting: 1
 Xft.antialias: 1
 Xft.rgba: rgb
+
+!! nsxiv: image viewer, also the lf T grid
+Nsxiv.window.background: #000000
+Nsxiv.window.foreground: #bbbbbb
+Nsxiv.bar.background: #1c1c1c
+Nsxiv.bar.foreground: #bbbbbb

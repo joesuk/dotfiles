@@ -213,7 +213,12 @@ map U $printf "%s" "$fx" | xclip -selection clipboard
 map u $printf "%s" "$fx" | sed 's/.*\///' | xclip -selection clipboard
 map . $printf "%s" "$fx" | sed -E 's/^.+\[/https:\/\/www.youtube.com\/watch?v=/' | sed -E 's/\]\..+//' | xclip -selection clipboard
 map <gt> $printf "%s" "$fx" | sed -E 's/^.+\[/https:\/\/piped.video\/watch?v=/' | sed -E 's/\]\..+//' | xclip -selection clipboard
-map T $nsxiv -t "$(pwd)" # opens thumbnail mode
+# thumbnail grid (nsxiv via ~/.local/bin/pics); lf follows to the last folder
+cmd pics &{{
+	d=$(pics "$PWD")
+	[ -d "$d" ] && lf -remote "send $id cd \"$d\""
+}}
+map T pics
 map <c-l> unselect
 
 

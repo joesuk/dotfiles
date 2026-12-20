@@ -1,0 +1,43 @@
+#!/bin/sh
+# pics: browse image folders as a thumbnail grid in nsxiv.
+# Needs the custom nsxiv in ~/.local/src/nsxiv, where
+#   H  quits with code 10 -> go to the parent folder
+#   L  quits with code 11 -> pick a subfolder with dmenu
+#   q  quits for real.
+# Usage: pics [dir] [extra nsxiv options]
+# Prints the last folder on stdout so lf can cd there.
+
+dir=$(realpath "${1:-.}") || exit 1
+[ $# -gt 0 ] && shift
+
+has_images() {
+	find "$1" -maxdepth 1 -type f -iregex \
+		'.*\.\(jpe?g\|png\|gif\|webp\|bmp\|tiff?\|heic\|avif\|jxl\|svg\)' \
+		-print -quit | grep -q .
+}
+
+# Echo the chosen folder; nothing if cancelled.
+pick_folder() {
+	choice=$( { [ "$1" != / ] && echo ..
+		find "$1" -mindepth 1 -maxdepth 1 -type d ! -name '.*' \
+			-printf '%f\n' | sort; } |
+		dmenu -i -l 20 -p "$2")
+	[ -n "$choice" ] && [ -d "$1/$choice" ] && realpath "$1/$choice"
+}
+
+while :; do
+	if has_images "$dir"; then
+		${NSXIV:-nsxiv} -t "$@" "$dir"
+		rc=$?
+	else
+		new=$(pick_folder "$dir" "No images in ${dir##*/}/. Open:") || break
+		dir=$new
+		continue
+	fi
+	case $rc in
+	10) dir=$(dirname "$dir") ;;
+	11) new=$(pick_folder "$dir" "Open folder:") && dir=$new ;;
+	*) break ;;
+	esac
+done
+printf '%s\n' "$dir"
