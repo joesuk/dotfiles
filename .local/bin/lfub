@@ -8,7 +8,9 @@ set -e
 
 cleanup() {
     exec 3>&-
-	rm "$FIFO_UEBERZUG"
+	kids=$(pgrep -P "$ubloop" || :)
+	kill "$ubloop" $kids 2>/dev/null || :
+	rm -f "$FIFO_UEBERZUG" "$FIFO_UEBERZUG.pid" "$FIFO_UEBERZUG.size"
 }
 
 if [ -n "$SSH_CLIENT" ] || [ -n "$SSH_TTY" ]; then
@@ -17,7 +19,14 @@ else
 	[ ! -d "$HOME/.cache/lf" ] && mkdir -p "$HOME/.cache/lf"
 	export FIFO_UEBERZUG="$HOME/.cache/lf/ueberzug-$$"
 	mkfifo "$FIFO_UEBERZUG"
-	ueberzug layer -s <"$FIFO_UEBERZUG" -p json &
+	# ueberzugpp measures the cell size only at startup, so after a terminal
+	# resize it puts images in the wrong place. lfrc's ubresize kills it on
+	# resize and this loop starts a fresh one, always exactly one reader.
+	while [ -p "$FIFO_UEBERZUG" ]; do
+		ueberzug layer -s -p json <"$FIFO_UEBERZUG" || :
+	done &
+	ubloop=$!
+	echo "$ubloop" >"$FIFO_UEBERZUG.pid"
 	exec 3>"$FIFO_UEBERZUG"
 	trap cleanup HUP INT QUIT TERM PWR EXIT
 	lf "$@" 3>&-

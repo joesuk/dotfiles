@@ -172,9 +172,28 @@ cmd autoratios &{{
 	# stay at the old x and cover the middle column; reload re-runs the previewer.
 	[ "$new" = "$lf_ratios" ] || lf -remote "send $id :set ratios $new; reload"
 }}
+# ueberzugpp works out the terminal's cell size in pixels once, at startup, so
+# after the window is resized it places images at the wrong x/y and size, on top
+# of the file list. When lf's size changes, kill it; lfub's loop starts a fresh
+# one on the same fifo. flock keeps the bursts of redraws during a resize serial.
+cmd ubresize &{{
+	[ -p "$FIFO_UEBERZUG" ] || exit 0
+	exec 9>>"$FIFO_UEBERZUG.size"
+	flock 9
+	size="${lf_width}x$lf_height"
+	old=$(cat "$FIFO_UEBERZUG.size")
+	[ "$old" = "$size" ] && exit 0
+	printf '%s\n' "$size" >"$FIFO_UEBERZUG.size"
+	[ -z "$old" ] && exit 0
+	loop=$(cat "$FIFO_UEBERZUG.pid" 2>/dev/null || :)
+	[ -n "$loop" ] || exit 0
+	pkill -P "$loop" || :
+	lf -remote "send $id reload"
+}}
 cmd on-cd autoratios
-cmd on-redraw autoratios
+cmd on-redraw :ubresize; autoratios
 autoratios
+ubresize
 
 # Bindings
 map <c-f> $lf -remote "send $id select \"$(fzf)\""
