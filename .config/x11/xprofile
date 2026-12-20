@@ -30,7 +30,7 @@ elif [ $hostname = "artixlinux" ] || [ $hostname = "acf" ]; then
 	# touchpad settings live in /etc/X11/xorg.conf.d/70-synaptics.conf
 	syndaemon -i 0.5 -t -K -R -d # explicitly disable touchpad while typing
 elif [ $hostname = "act" ] || [ $hostname = "ac" ]; then
-	#xrdb ${XDG_CONFIG_HOME:-$HOME/.config}/x11/xresources & xrdbpid=$!	# Uncomment to use Xresources colors/settings on startup
+	#xrdb ${XDG_CONFIG_HOME:-$HOME/.config}/x11/archive/xresources & xrdbpid=$!	# Uncomment to use Xresources colors/settings on startup
 	xrandr --auto
 	xrandr --setprovideroutputsource modesetting NVIDIA-0
 fi

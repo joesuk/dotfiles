@@ -13,7 +13,7 @@ cmap ;src /home/amaryllis/.local/src
 cmap ;vv /home/amaryllis/Videos
 cmap ;bf /home/amaryllis/.config/shell/bm-files
 cmap ;bd /home/amaryllis/.config/shell/bm-dirs
-cmap ;cfx /home/amaryllis/.config/x11/xresources
+cmap ;cfx /home/amaryllis/.config/x11/xresources_fw
 cmap ;cfb ~/.local/src/dwmblocks/config.h
 cmap ;cfv /home/amaryllis/.config/nvim/init.vim
 cmap ;cfz /home/amaryllis/.config/zsh/.zshrc
