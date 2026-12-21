@@ -1,0 +1,82 @@
+#!/bin/sh
+# Weekly plan quota used + time to reset, for Claude and Codex.
+# e.g. "🧡25%2d21h💠24%5d8h"
+#
+# Prints from cache immediately; when the cache is older than 9 minutes (or
+# on left click) it refetches in the background and signals dwmblocks to
+# redraw, so a slow network never stalls the bar.
+
+sig=2
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/sb-aiquota"
+mkdir -p "$cache"
+
+fetch() {
+	mkdir "$cache/lock" 2>/dev/null || return
+	tok=$(jq -r .claudeAiOauth.accessToken "$HOME/.claude/.credentials.json")
+	curl -sf -m 15 https://api.anthropic.com/api/oauth/usage \
+		-H "Authorization: Bearer $tok" \
+		-H "anthropic-beta: oauth-2025-04-20" >"$cache/claude.new" &&
+		mv "$cache/claude.new" "$cache/claude.json"
+	auth="$HOME/.codex/auth.json"
+	curl -sf -m 15 https://chatgpt.com/backend-api/wham/usage \
+		-H "Authorization: Bearer $(jq -r .tokens.access_token "$auth")" \
+		-H "ChatGPT-Account-Id: $(jq -r .tokens.account_id "$auth")" \
+		-H "User-Agent: codex-cli" >"$cache/codex.new" &&
+		mv "$cache/codex.new" "$cache/codex.json"
+	rm -f "$cache/claude.new" "$cache/codex.new"
+	touch "$cache/stamp"
+	rmdir "$cache/lock"
+	pkill -RTMIN+$sig dwmblocks
+}
+
+# Run fetch detached so dwmblocks isn't left waiting on our stdout.
+refresh() {
+	# clear a lock left behind by a killed fetch
+	find "$cache/lock" -maxdepth 0 -mmin +2 -exec rmdir {} \; 2>/dev/null
+	setsid -f "$0" --fetch >/dev/null 2>&1
+}
+
+[ "$1" = --fetch ] && { fetch; exit; }
+
+case $BLOCK_BUTTON in
+	1) refresh ;;
+	3) notify-send "🤖 AI quota module" "Weekly plan usage and time to reset.
+🧡 Claude  💠 Codex
+- Left click to refresh now
+- Updates every 10 minutes" ;;
+	6) setsid -f "$TERMINAL" -e "$EDITOR" "$0" ;;
+esac
+
+[ -z "$(find "$cache/stamp" -mmin -9 2>/dev/null)" ] && refresh
+
+# seconds -> 6d2h / 5h30m / 12m
+fmt() {
+	s=$1; [ "$s" -lt 0 ] && s=0
+	d=$((s / 86400)); h=$((s % 86400 / 3600)); m=$((s % 3600 / 60))
+	if [ "$d" -gt 0 ]; then echo "${d}d${h}h"
+	elif [ "$h" -gt 0 ]; then echo "${h}h${m}m"
+	else echo "${m}m"; fi
+}
+
+now=$(date +%s)
+
+claude() {
+	f="$cache/claude.json"
+	used=$(jq -r '.seven_day.utilization_precise // .seven_day.utilization // empty' "$f" 2>/dev/null)
+	[ -n "$used" ] || { printf '🧡?'; return; }
+	reset=$(date -d "$(jq -r .seven_day.resets_at "$f")" +%s)
+	printf '🧡%.0f%%%s' "$used" "$(fmt $((reset - now)))"
+}
+
+codex() {
+	# pick whichever window is the 7-day one
+	w=$(jq -c '[.rate_limit.primary_window, .rate_limit.secondary_window]
+		| map(select(.limit_window_seconds == 604800))[0] // empty' \
+		"$cache/codex.json" 2>/dev/null)
+	[ -n "$w" ] || { printf '💠?'; return; }
+	used=$(echo "$w" | jq -r .used_percent)
+	reset=$(echo "$w" | jq -r .reset_at)
+	printf '💠%.0f%%%s' "$used" "$(fmt $((reset - now)))"
+}
+
+echo "$(claude)$(codex)"
