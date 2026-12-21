@@ -3,7 +3,7 @@
 # Show wifi 📶 and percent strength or 📡 if none.
 # Show 🌐 if connected to ethernet or ❎ if none.
 # Show 🔒 if a vpn connection is active
-# Show ᛒ if bluetooth is powered on (nothing when off)
+# Show 🔵 if bluetooth is powered on (nothing when off)
 
 case $BLOCK_BUTTON in
 	1) "$TERMINAL" -e nmtui; pkill -RTMIN+4 dwmblocks ;;
@@ -14,7 +14,7 @@ case $BLOCK_BUTTON in
 ❎: no ethernet
 🌐: ethernet working
 🔒US: vpn is active (WireGuard interface prefix, e.g. us-1-v4 = Proton Chicago)
-ᛒ: bluetooth is on
+🔵: bluetooth is on
 " ;;
 	6) "$TERMINAL" -e "$EDITOR" "$0" ;;
 esac
@@ -33,7 +33,7 @@ vpn="$(ip -br link show type wireguard 2>/dev/null | awk '{sub(/-.*/, "", $1); p
 # Bluetooth adapter power, as bluez sees it (rfkill-blocked reads as off too).
 bt=""
 case "$(busctl get-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered 2>/dev/null)" in
-	"b true") bt="ᛒ" ;;
+	"b true") bt="🔵" ;;
 esac
 
 mid="$(sed "s/down/❎/;s/up/🌐/" /sys/class/net/e*/operstate 2>/dev/null)$vpn"
